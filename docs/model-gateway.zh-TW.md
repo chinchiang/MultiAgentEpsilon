@@ -127,7 +127,7 @@ ACK probes use fixed synthetic text only: one request/provider, 256 output token
 | GLM | GLM_MODEL_ID, GLM_CHAT_URL exact HTTPS:443 /v1/chat/completions, optional secure key, optional GLM_CA_BUNDLE; internal route/TLS must be accepted separately |
 | LM Studio | LMSTUDIO_BASE_URL exact /v1, LMSTUDIO_MODEL_ID from /v1/models, optional secure key, optional LMSTUDIO_CA_BUNDLE; loopback-only HTTP exception, otherwise HTTPS:443 |
 
-Use secure environment settings, never committed keys. Managed outbound credentials and existing proxy/CA settings take precedence over unnecessary interactive login. Do not disable TLS for internal services. See [LM Studio setup](lmstudio.zh-TW.md#en).
+Use secure environment settings, never committed keys. Managed outbound credentials and existing proxy/CA settings take precedence over unnecessary interactive login. Do not disable TLS for internal services (`GLM_CA_BUNDLE` is recommended to isolate an internal CA to that provider, keeping global `SSL_CERT_FILE` for public endpoints). See [LM Studio setup](lmstudio.zh-TW.md#en).
 
 Gateway accepts only trusted caller-labeled synthetic inputs. Input is limited to 16 KiB, HTTP response to 128 KiB, text to 64 KiB. Call and output-token reservations occur before I/O and are not refunded after failure; concurrent calls cannot bypass the shared budget. No redirects, compressed/non-JSON responses, duplicate keys, nonfinite numbers, invalid endings, tools, code execution, or refusals accepted as answers. System/user roles remain separate. Gemini candidate plus thinking usage counts toward bounds; missing visible-output usage is invalid/unknown, never fabricated. Strict output formatting is further described in [structured output](structured-output.zh-TW.md#en).
 
