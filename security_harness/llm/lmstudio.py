@@ -41,9 +41,9 @@ def endpoint(base):
 class LMStudioHTTP(JsonHTTP):
     """僅允許已設定的兩個 API；Allow only the two configured API destinations."""
 
-    def __init__(self, base, transport=None, timeout_seconds=30):
+    def __init__(self, base, transport=None, timeout_seconds=30, ca_bundle=None):
         local = endpoint(base)
-        super().__init__(transport, timeout_seconds)
+        super().__init__(transport, timeout_seconds, ca_bundle=ca_bundle)
         self.base = base
         # 僅同主機 literal loopback 直連；跨主機仍使用平台代理。
         # Direct access applies only to same-host literal loopback, never remote hosts.
@@ -70,7 +70,8 @@ class LMStudioAdapter:
         if http is not None and not isinstance(http, LMStudioHTTP):
             # 只轉接離線測試的 transport，仍套用本介面的目的地限制。
             # Reuse only the offline transport while retaining this destination policy.
-            http = LMStudioHTTP(base, transport=http.transport, timeout_seconds=http.timeout_seconds)
+            http = LMStudioHTTP(base, transport=http.transport, timeout_seconds=http.timeout_seconds,
+                                ca_bundle=http.ca_bundle)
         self.http = http or LMStudioHTTP(base)
         if self.http.base != base:
             raise ModelError('CONFIGURATION')

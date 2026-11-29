@@ -6,6 +6,7 @@ import fcntl
 import json
 import math
 import os
+import stat
 import sys
 from urllib.parse import urlsplit
 
@@ -69,6 +70,25 @@ def validate_url(url):
         raise ModelError("CONFIGURATION") from None
 
 
+def validate_ca_bundle(path):
+    """驗證單一供應商的 CA 憑證束路徑：必須存在、不可為符號連結，且為可讀的一般檔案。
+
+    Validate a per-provider CA bundle path: must exist, not be a symlink, and be a readable regular file."""
+    if type(path) is not str or not path.strip():
+        raise ModelError("CONFIGURATION")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise ModelError("CONFIGURATION") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ModelError("CONFIGURATION")
+    finally:
+        os.close(fd)
+    return path
+
+
 class JsonHTTP:
     """目的地僅來自可信 adapter 設定，不取自提示詞。注入 transport 只供離線測試，正式環境保留代理與 CA 信任；gateway 提供涵蓋串流讀取的總期限。
 
@@ -78,11 +98,12 @@ The destination comes only from trusted adapter config, never a prompt.
     The gateway supplies the overall deadline, including streaming body reads.
     """
 
-    def __init__(self, transport=None, timeout_seconds=10):
+    def __init__(self, transport=None, timeout_seconds=10, ca_bundle=None):
         if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= MODEL_CALL_CEILING:
             raise ValueError('invalid HTTP timeout')
         self.transport = transport
         self.timeout_seconds = timeout_seconds
+        self.ca_bundle = validate_ca_bundle(ca_bundle) if ca_bundle is not None else None
         self.trust_env = True
 
     def validate(self, url):
@@ -97,8 +118,10 @@ The destination comes only from trusted adapter config, never a prompt.
     async def request(self, method, url, headers, payload):
         self.validate(url)
         try:
+            verify = True if self.ca_bundle is None else self.ca_bundle
             async with httpx.AsyncClient(transport=self.transport, timeout=self.timeout_seconds,
-                                        follow_redirects=False, trust_env=self.trust_env) as client:
+                                        follow_redirects=False, trust_env=self.trust_env,
+                                        verify=verify) as client:
                 async with client.stream(method, url, headers={**headers, "Accept-Encoding": "identity"},
                                          json=payload) as response:
                     status = response.status_code
