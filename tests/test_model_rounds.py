@@ -206,13 +206,13 @@ def test_supervisor_stop_reasons_are_known_categories(code):
 
 
 def test_live_plan_warns_when_worst_case_exceeds_the_run_cap():
-    # 最壞情況依 RoE 期限政策逐供應商計算：LM Studio 每次 60 秒，其他 30 秒。 / The worst case follows the RoE deadline
-    # policy per provider: 60 seconds per LM Studio call, 30 for the others.
+    # 最壞情況依 RoE 期限政策逐供應商計算：GLM 與 LM Studio 每次 60 秒，其他 30 秒。 / The worst case follows the RoE
+    # deadline policy per provider: 60 seconds per GLM or LM Studio call, 30 for the others.
     from security_harness.llm.lifecycle import deadline_warning
     assert deadline_warning(runner.initial_report(['gemini'], ['B01', 'B02', 'B03'], str(uuid.uuid4()))) is None
     assert deadline_warning(runner.initial_report(['lmstudio'], ['B13', 'B14'], str(uuid.uuid4()))) is None
     message = deadline_warning(runner.initial_report(['gemini', 'glm'], ['B01', 'B02', 'B03', 'B04'], str(uuid.uuid4())))
-    assert '240' in message and '130' in message and 'INCOMPLETE' in message
+    assert '360' in message and '130' in message and 'INCOMPLETE' in message
     message = deadline_warning(runner.initial_report(['lmstudio', 'mock-review-a'], ['B13', 'B14', 'B15'],
                                                      str(uuid.uuid4())))
     assert '180' in message and '130' in message

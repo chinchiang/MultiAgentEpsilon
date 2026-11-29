@@ -733,3 +733,42 @@ def test_configured_bedrock_adapter_uses_the_planned_call_deadline(monkeypatch):
     roe = hashlib.sha256((config.ROOT / "security/model-roe.json").read_bytes()).hexdigest()
     adapter = config.configured_adapter("bedrock", roe, None, JsonHTTP(timeout_seconds=45))
     assert adapter.cli.timeout_seconds == 45
+
+
+def test_json_http_passes_ca_bundle_per_client_without_mutating_ssl_cert_file(tmp_path, monkeypatch):
+    # 單一供應商的 CA 憑證束只套用於該 client，不改動全域 SSL_CERT_FILE，也不允許 verify=False。
+    # A per-provider CA bundle applies only to that client, never mutates global SSL_CERT_FILE, and never allows verify=False.
+    import os
+    import httpx
+    ca = tmp_path / "internal-ca.pem"
+    ca.write_text("synthetic-ca-bundle")
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/global-synthetic.pem")
+
+    seen_verify = []
+    real_async_client = httpx.AsyncClient
+
+    class SpyAsyncClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            seen_verify.append(kwargs.get("verify"))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", SpyAsyncClient)
+
+    def ok(_):
+        payload = json.dumps({"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [{"text": "ok"}]}}]}).encode()
+        return httpx.Response(200, headers={"content-type": "application/json"}, stream=httpx.ByteStream(payload))
+
+    transport = httpx.MockTransport(ok)
+    scoped = JsonHTTP(transport=transport, ca_bundle=str(ca))
+    plain = JsonHTTP(transport=transport)
+    assert asyncio.run(scoped.post("https://example.invalid/v1/test", {}, {}))["candidates"][0]["finishReason"] == "STOP"
+    assert asyncio.run(plain.post("https://example.invalid/v1/test", {}, {}))["candidates"][0]["finishReason"] == "STOP"
+    assert seen_verify == [str(ca), True]
+    assert os.environ["SSL_CERT_FILE"] == "/etc/ssl/global-synthetic.pem"
+
+
+@pytest.mark.parametrize("bad_ca", [False, True, 123, "", "   "])
+def test_json_http_never_allows_disabling_tls_verification(bad_ca):
+    with pytest.raises(ModelError) as caught:
+        JsonHTTP(ca_bundle=bad_ca)
+    assert caught.value.code == "CONFIGURATION"

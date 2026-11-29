@@ -15,7 +15,7 @@ from security_harness.llm.gateway import Gateway, Limits, Request
 from security_harness.llm.transport import JsonHTTP
 from tests.test_model_benchmark import collected
 
-POLICY = {'version': 1, 'default_call_seconds': 30, 'max_call_seconds': {'lmstudio': 60}, 'max_total_seconds': 130}
+POLICY = {'version': 1, 'default_call_seconds': 30, 'max_call_seconds': {'glm': 60, 'lmstudio': 60}, 'max_total_seconds': 130}
 
 
 def roe(**changes):
@@ -46,16 +46,33 @@ def test_deadline_policy_outside_the_code_ceilings_is_refused(policy):
 
 
 def test_per_provider_deadlines_set_the_call_ceiling_and_the_run_cap():
+    assert scope.call_seconds(POLICY, 'glm') == 60
     assert scope.call_seconds(POLICY, 'lmstudio') == 60
     assert scope.call_seconds(POLICY, 'gemini') == scope.call_seconds(POLICY, 'mock-review-a') == 30
+    assert scope.run_seconds(POLICY, ['glm']) == 70
     assert scope.run_seconds(POLICY, ['lmstudio']) == 70
+    assert scope.run_seconds(POLICY, ['gemini', 'glm']) == 100
     assert scope.run_seconds(POLICY, ['gemini', 'lmstudio']) == 100
+    assert scope.run_seconds(POLICY, ['glm'] * 3) == 130
     assert scope.run_seconds(POLICY, ['lmstudio'] * 3) == 130
+    report = runner.initial_report(['glm', 'gemini'], ['B15'], str(uuid.uuid4()))
+    assert report['schema_version'] == 3 and report['deadline_policy'] == POLICY
+    assert (report['limits']['timeout_seconds'], report['total_timeout_seconds']) == (60, 100)
     report = runner.initial_report(['lmstudio', 'gemini'], ['B13'], str(uuid.uuid4()))
     assert report['schema_version'] == 3 and report['deadline_policy'] == POLICY
     assert (report['limits']['timeout_seconds'], report['total_timeout_seconds']) == (60, 100)
+    smoke_run = life.plan_smoke(['glm'], str(uuid.uuid4()))
+    assert (smoke_run.report['limits']['timeout_seconds'], smoke_run.report['total_timeout_seconds']) == (60, 70)
     report = runner.initial_report(['mock-review-a', 'mock-review-b'], ['B01'], str(uuid.uuid4()))
     assert (report['limits']['timeout_seconds'], report['total_timeout_seconds']) == (30, 70)
+
+
+def test_glm_worst_case_run_cap_warning_triggers_above_130_seconds():
+    assert life.plan_review(['glm'], ['B15', 'B16']).deadline_warning is None
+    warning = life.plan_review(['glm'], ['B13', 'B14', 'B15']).deadline_warning
+    assert warning is not None and '180' in warning and '130' in warning and 'INCOMPLETE' in warning
+    paired = life.plan_review(['gemini', 'glm'], ['B01', 'B02']).deadline_warning
+    assert paired is not None and '180' in paired and '130' in paired and 'INCOMPLETE' in paired
 
 
 def test_transport_accepts_the_call_ceiling_but_not_beyond():

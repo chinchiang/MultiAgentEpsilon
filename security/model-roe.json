@@ -22,6 +22,7 @@
     "version": 1,
     "default_call_seconds": 30,
     "max_call_seconds": {
+      "glm": 60,
       "lmstudio": 60
     },
     "max_total_seconds": 130

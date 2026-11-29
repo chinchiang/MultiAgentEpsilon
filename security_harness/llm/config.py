@@ -15,9 +15,9 @@ from urllib.parse import urlsplit
 
 from .adapters import BedrockAdapter, DeepSeekAdapter, GeminiAdapter, GLMAdapter
 from .gateway import MockAdapter, ModelError
-from .lmstudio import LMStudioAdapter
 from ..scope import validate_model_roe
-from .transport import AWS_ALLOWED_ENV, AwsCLI
+from .transport import AWS_ALLOWED_ENV, AwsCLI, JsonHTTP, validate_ca_bundle
+from .lmstudio import LMStudioAdapter, LMStudioHTTP
 
 ROOT = Path(__file__).resolve().parents[2]
 PLACEHOLDER_HOSTS = {"local.example.invalid"}
@@ -28,8 +28,8 @@ CHAT_ADAPTERS = {"glm": ("GLM", GLMAdapter), "deepseek": ("DEEPSEEK", DeepSeekAd
 # configured_adapter reads per provider; the model worker receives only those of the selected providers.
 PROVIDER_ENV = {
     "gemini": frozenset({"GEMINI_MODEL_ID", "GEMINI_API_KEY"}),
-    "lmstudio": frozenset({"LMSTUDIO_BASE_URL", "LMSTUDIO_MODEL_ID", "LMSTUDIO_API_KEY"}),
-    **{provider: frozenset({prefix + "_CHAT_URL", prefix + "_MODEL_ID", prefix + "_API_KEY"})
+    "lmstudio": frozenset({"LMSTUDIO_BASE_URL", "LMSTUDIO_MODEL_ID", "LMSTUDIO_API_KEY", "LMSTUDIO_CA_BUNDLE"}),
+    **{provider: frozenset({prefix + "_CHAT_URL", prefix + "_MODEL_ID", prefix + "_API_KEY", prefix + "_CA_BUNDLE"})
        for provider, (prefix, _) in CHAT_ADAPTERS.items()},
     "bedrock": frozenset({"BEDROCK_MODEL_ID", "BEDROCK_REGION", "AWS_CLI_PATH"}) | AWS_ALLOWED_ENV,
 }
@@ -83,6 +83,16 @@ revalidate it for this provider; the file can change after the supervisor's chec
         raise ModelError("CONFIGURATION") from None
 
 
+def ca_bundle_setting(name):
+    """讀取並驗證選用的單一供應商 CA 憑證束路徑。 / Read and validate an optional per-provider CA bundle path."""
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return None
+    if raw.startswith("replace-with-"):
+        raise ModelError("CONFIGURATION")
+    return validate_ca_bundle(raw)
+
+
 def configured_adapter(provider, roe_sha256, work=None, http=None):
     if provider == "mock":
         return MockAdapter()
@@ -92,11 +102,21 @@ def configured_adapter(provider, roe_sha256, work=None, http=None):
     if provider == "lmstudio":
         base = setting("LMSTUDIO_BASE_URL")
         authorize_destination(provider, base, roe)
+        ca_bundle = ca_bundle_setting("LMSTUDIO_CA_BUNDLE")
+        if ca_bundle is not None:
+            http = LMStudioHTTP(base, transport=http.transport if http is not None else None,
+                                timeout_seconds=http.timeout_seconds if http is not None else 30,
+                                ca_bundle=ca_bundle)
         return LMStudioAdapter(setting("LMSTUDIO_MODEL_ID"), base, setting("LMSTUDIO_API_KEY", False), http=http)
     if provider in CHAT_ADAPTERS:
         prefix, adapter = CHAT_ADAPTERS[provider]
         url = setting(prefix + "_CHAT_URL")
         authorize_destination(provider, url, roe)
+        ca_bundle = ca_bundle_setting(prefix + "_CA_BUNDLE")
+        if ca_bundle is not None:
+            http = JsonHTTP(transport=http.transport if http is not None else None,
+                            timeout_seconds=http.timeout_seconds if http is not None else 10,
+                            ca_bundle=ca_bundle)
         return adapter(setting(prefix + "_MODEL_ID"), url, setting(prefix + "_API_KEY", False), http=http)
     if provider != "bedrock":
         raise ModelError("CONFIGURATION")

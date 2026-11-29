@@ -440,3 +440,80 @@ def test_remote_host_allowlist_size_boundary(count, valid):
 def test_reviewed_host_names_are_accepted(host):
     from security_harness.scope import valid_remote_hosts
     assert valid_remote_hosts({"glm": [host], "deepseek": [host], "lmstudio": []}) is True
+
+
+def test_provider_env_includes_per_provider_ca_bundles_and_isolates_workers(tmp_path):
+    from security_harness.llm import config, lifecycle
+    assert "GLM_CA_BUNDLE" in config.PROVIDER_ENV["glm"]
+    assert "DEEPSEEK_CA_BUNDLE" in config.PROVIDER_ENV["deepseek"]
+    assert "LMSTUDIO_CA_BUNDLE" in config.PROVIDER_ENV["lmstudio"]
+    environ = {
+        "PATH": "/usr/bin",
+        "SSL_CERT_FILE": "/etc/ssl/global.pem",
+        "GLM_CA_BUNDLE": "/etc/ssl/glm.pem",
+        "DEEPSEEK_CA_BUNDLE": "/etc/ssl/deepseek.pem",
+        "LMSTUDIO_CA_BUNDLE": "/etc/ssl/lmstudio.pem",
+    }
+    gemini_env = lifecycle.model_worker_environment(environ, ["gemini"])
+    assert gemini_env["SSL_CERT_FILE"] == "/etc/ssl/global.pem"
+    assert "GLM_CA_BUNDLE" not in gemini_env
+    assert "DEEPSEEK_CA_BUNDLE" not in gemini_env
+    assert "LMSTUDIO_CA_BUNDLE" not in gemini_env
+
+    glm_env = lifecycle.model_worker_environment(environ, ["glm"])
+    assert glm_env["GLM_CA_BUNDLE"] == "/etc/ssl/glm.pem"
+    assert "DEEPSEEK_CA_BUNDLE" not in glm_env
+    assert "LMSTUDIO_CA_BUNDLE" not in glm_env
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "symlink", "unreadable", "whitespace"])
+def test_configured_adapter_rejects_invalid_ca_bundle_before_io(tmp_path, monkeypatch, kind):
+    from security_harness.llm import config
+    from security_harness.llm.transport import JsonHTTP
+    live_settings(monkeypatch, "glm")
+    target = tmp_path / "real-ca.pem"
+    target.write_text("synthetic-ca")
+    if kind == "missing":
+        bad_path = str(tmp_path / "missing.pem")
+    elif kind == "directory":
+        d = tmp_path / "ca-dir"
+        d.mkdir()
+        bad_path = str(d)
+    elif kind == "symlink":
+        link = tmp_path / "ca-link.pem"
+        link.symlink_to(target)
+        bad_path = str(link)
+    elif kind == "unreadable":
+        unreadable = tmp_path / "unreadable.pem"
+        unreadable.write_text("synthetic-ca")
+        unreadable.chmod(0o000)
+        bad_path = str(unreadable)
+    else:
+        bad_path = "   "
+    monkeypatch.setenv("GLM_CA_BUNDLE", bad_path)
+    try:
+        with pytest.raises(ModelError) as caught:
+            config.configured_adapter("glm", bound_roe_digest(), http=JsonHTTP(timeout_seconds=30))
+        assert caught.value.code == "CONFIGURATION"
+    finally:
+        if kind == "unreadable":
+            (tmp_path / "unreadable.pem").chmod(0o600)
+
+
+def test_configured_adapter_applies_valid_ca_bundle_only_to_that_provider(tmp_path, monkeypatch):
+    import os
+    from security_harness.llm import config
+    from security_harness.llm.transport import JsonHTTP
+    ca = tmp_path / "glm-ca.pem"
+    ca.write_text("synthetic-glm-ca")
+    live_settings(monkeypatch, "glm")
+    live_settings(monkeypatch, "gemini")
+    monkeypatch.setenv("GLM_CA_BUNDLE", str(ca))
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/global-synthetic.pem")
+
+    glm = config.configured_adapter("glm", bound_roe_digest(), http=JsonHTTP(timeout_seconds=30))
+    gemini = config.configured_adapter("gemini", bound_roe_digest(), http=JsonHTTP(timeout_seconds=30))
+    assert glm.http.ca_bundle == str(ca)
+    assert glm.http.timeout_seconds == 30
+    assert gemini.http.ca_bundle is None
+    assert os.environ["SSL_CERT_FILE"] == "/etc/ssl/global-synthetic.pem"
