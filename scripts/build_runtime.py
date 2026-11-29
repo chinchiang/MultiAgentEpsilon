@@ -57,9 +57,9 @@ def build(audit):
 COPY wheels /wheels
 COPY requirements.lock /requirements.lock
 RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements.lock && python -m pip --isolated check && rm -rf /wheels /requirements.lock
-COPY --chmod=0444 server.py /opt/epsilon/server.py
-COPY --chmod=0444 request.py /opt/epsilon/request.py
-RUN chmod 0755 /opt/epsilon
+COPY server.py /opt/epsilon/server.py
+COPY request.py /opt/epsilon/request.py
+RUN chmod 0755 /opt/epsilon && chmod 0444 /opt/epsilon/server.py /opt/epsilon/request.py
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
 ENTRYPOINT ["python", "-I", "/opt/epsilon/server.py"]
