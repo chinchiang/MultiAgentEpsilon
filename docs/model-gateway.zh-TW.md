@@ -33,11 +33,11 @@ Bedrock 透過 AWS CLI 子程序呼叫時，只傳入白名單內的 7 個 AWS �
 |---|---|---|
 | mock | 無 | 固定回應，不證明任何真實端點可用 |
 | Gemini | `GEMINI_MODEL_ID`、安全注入的 `GEMINI_API_KEY` | host 固定為 Google API；支援先前經 metadata 確認的 display-name alias |
-| GLM | `GLM_MODEL_ID`、`GLM_CHAT_URL`；需要認證時另設 `GLM_API_KEY` | URL 必須是 HTTPS 443、`/v1/chat/completions`，禁止 userinfo／query／fragment；實際相容性須驗證 |
-| LM Studio | `LMSTUDIO_BASE_URL`、`LMSTUDIO_MODEL_ID`；選用 `LMSTUDIO_API_KEY` | 精確 `/v1` 路徑；HTTP 僅限本機回送位址，其他使用 HTTPS／443；每次查核模型清單與回應的精確 ID |
+| GLM | `GLM_MODEL_ID`、`GLM_CHAT_URL`；需要認證時另設 `GLM_API_KEY`；選用 `GLM_CA_BUNDLE` | URL 必須是 HTTPS 443、`/v1/chat/completions`，禁止 userinfo／query／fragment；實際相容性須驗證 |
+| LM Studio | `LMSTUDIO_BASE_URL`、`LMSTUDIO_MODEL_ID`；選用 `LMSTUDIO_API_KEY`、`LMSTUDIO_CA_BUNDLE` | 精確 `/v1` 路徑；HTTP 僅限本機回送位址，其他使用 HTTPS／443；每次查核模型清單與回應的精確 ID |
 | Bedrock | `BEDROCK_MODEL_ID`、`BEDROCK_REGION`、已設定的 AWS 身分；選用 `AWS_CLI_PATH` | model ID／inference profile ID 或 ARN 與 SSO 角色分開；profile 未解析時 family 為 unverified |
 
-只從可信執行環境讀取設定；不將端點、金鑰、SSO 或帳號值放進原始碼。使用 managed outbound identity 時，先依 runtime manifest 選擇對應 alias 與 AWS config selector，保留平台注入的認證設定。缺 profile 或模型時，先完成環境設定，不在 runner 裡發動互動式登入。GLM 的地端 TLS CA 必須透過受信任 CA 設定提供，保留 TLS 驗證。
+只從可信執行環境讀取設定；不將端點、金鑰、SSO 或帳號值放進原始碼。使用 managed outbound identity 時，先依 runtime manifest 選擇對應 alias 與 AWS config selector，保留平台注入的認證設定。缺 profile 或模型時，先完成環境設定，不在 runner 裡發動互動式登入。GLM 的地端 TLS CA 必須透過受信任 CA 設定提供（建議使用 `GLM_CA_BUNDLE` 隔離於該供應商，保留全域 `SSL_CERT_FILE` 供公開端點使用），保留 TLS 驗證。
 
 ## 已實作的安全邊界
 
@@ -99,7 +99,7 @@ janitor 只處理已死亡的 owner；先停止 worker，再重新盤點 AWS 子
 
 ## LM Studio 地端文字模型
 
-新增 `--provider lmstudio`，設定 `LMSTUDIO_BASE_URL`、`LMSTUDIO_MODEL_ID` 及選用的 `LMSTUDIO_API_KEY`。只對字面 loopback 位址開放 HTTP，其餘維持 HTTPS／443；先查核 `/v1/models` 的精確 ID，再傳送文字與 JSON schema。完整設定、網路界線及待完成真實驗收見 [LM Studio 文件](lmstudio.zh-TW.md)。固定 ACK 的整輪期限為 `min(130, 30 × 供應商數 + 10)` 秒；新增供應商不會提高 130 秒上限。盲測計畫若最壞情況超過整輪上限，`model_review.py` 會在送出付費呼叫前提醒結果可能為 INCOMPLETE。逐次證據另記錄 `output_budget_verified`（供應商是否回報輸出用量），單次 HTTP 逾時記為 `IO_TIMEOUT`。目前 `allowed_remote_hosts` 只授權 `llm.iec.inventec` 給 `glm`，`deepseek` 與 `lmstudio` 清單為空；主機名稱必須是小寫名稱且不得為 IP 字面值，其他主機都以 `CONFIGURATION` 拒絕，新增主機須經受保護的 RoE 變更與獨立審查。閘道憑證由公司內部 CA 簽發，執行時須以 `SSL_CERT_FILE` 指定該 CA。模型 worker 的資源限制集中定義於 `security_harness/limits.py` 的 `MODEL_WORKER_RLIMITS`（位址空間 2 GiB、單程序資料 512 MiB、CPU 30 秒、單檔輸出 1 MiB、檔案描述符 128）。LM Studio 的 Nemotron、Qwen 真實驗收與以 GLM 擴大 v3 真實樣本仍待完成。
+新增 `--provider lmstudio`，設定 `LMSTUDIO_BASE_URL`、`LMSTUDIO_MODEL_ID` 及選用的 `LMSTUDIO_API_KEY`。只對字面 loopback 位址開放 HTTP，其餘維持 HTTPS／443；先查核 `/v1/models` 的精確 ID，再傳送文字與 JSON schema。完整設定、網路界線及待完成真實驗收見 [LM Studio 文件](lmstudio.zh-TW.md)。固定 ACK 的整輪期限為 `min(130, 30 × 供應商數 + 10)` 秒；新增供應商不會提高 130 秒上限。盲測計畫若最壞情況超過整輪上限，`model_review.py` 會在送出付費呼叫前提醒結果可能為 INCOMPLETE。逐次證據另記錄 `output_budget_verified`（供應商是否回報輸出用量），單次 HTTP 逾時記為 `IO_TIMEOUT`。目前 `allowed_remote_hosts` 只授權 `llm.iec.inventec` 給 `glm`，`deepseek` 與 `lmstudio` 清單為空；主機名稱必須是小寫名稱且不得為 IP 字面值，其他主機都以 `CONFIGURATION` 拒絕，新增主機須經受保護的 RoE 變更與獨立審查。閘道憑證由公司內部 CA 簽發，執行時可使用 `GLM_CA_BUNDLE`（或全域 `SSL_CERT_FILE`）指定該 CA；`*_CA_BUNDLE`（`GLM_CA_BUNDLE`、`DEEPSEEK_CA_BUNDLE`、`LMSTUDIO_CA_BUNDLE`）只傳給對應供應商的 worker 與其 HTTP client，必須為存在且非符號連結的一般可讀檔案，不允許關閉 TLS 驗證。模型 worker 的資源限制集中定義於 `security_harness/limits.py` 的 `MODEL_WORKER_RLIMITS`（位址空間 2 GiB、單程序資料 512 MiB、CPU 30 秒、單檔輸出 1 MiB、檔案描述符 128）。LM Studio 的 Nemotron、Qwen 真實驗收與以 GLM 擴大 v3 真實樣本仍待完成。
 
 <a id="en"></a>
 
@@ -124,8 +124,8 @@ ACK probes use fixed synthetic text only: one request/provider, 256 output token
 | mock | None; a fixed reply does not prove that any real endpoint is available |
 | Gemini | GEMINI_MODEL_ID, secure GEMINI_API_KEY; fixed Google endpoint |
 | Bedrock | BEDROCK_MODEL_ID, BEDROCK_REGION, valid AWS identity; optional AWS_CLI_PATH; SSO role/profile names do not establish a model inference ID |
-| GLM | GLM_MODEL_ID, GLM_CHAT_URL exact HTTPS:443 /v1/chat/completions, optional secure key; internal route/TLS must be accepted separately |
-| LM Studio | LMSTUDIO_BASE_URL exact /v1, LMSTUDIO_MODEL_ID from /v1/models, optional secure key; loopback-only HTTP exception, otherwise HTTPS:443 |
+| GLM | GLM_MODEL_ID, GLM_CHAT_URL exact HTTPS:443 /v1/chat/completions, optional secure key, optional GLM_CA_BUNDLE; internal route/TLS must be accepted separately |
+| LM Studio | LMSTUDIO_BASE_URL exact /v1, LMSTUDIO_MODEL_ID from /v1/models, optional secure key, optional LMSTUDIO_CA_BUNDLE; loopback-only HTTP exception, otherwise HTTPS:443 |
 
 Use secure environment settings, never committed keys. Managed outbound credentials and existing proxy/CA settings take precedence over unnecessary interactive login. Do not disable TLS for internal services. See [LM Studio setup](lmstudio.zh-TW.md#en).
 
@@ -147,7 +147,7 @@ AWS CLI 2.37.9 did not accept piped /dev/stdin JSON as expected; seekable sealed
 
 Settings always come from the process environment; `.env.example` is a reference list the scripts never load. Configuration and destination authorization live in `security_harness/llm/config.py`: remote GLM and LM Studio hosts must appear in the model RoE's `allowed_remote_hosts`, otherwise the call is refused as CONFIGURATION before any key is sent; only LM Studio's literal loopback HTTP needs no entry. Live review plans whose worst case exceeds the run cap print a warning before paid calls. Call evidence records `output_budget_verified`, and single HTTP I/O timeouts are recorded as IO_TIMEOUT.
 
-Blind reviews, repeated observations, human identity, and model-family comparisons have separate acceptance requirements. New LM Studio code has offline/loopback-fixture coverage; real Nemotron weights/server/schema behavior are still pending. No arbitrary model registry or automatic model download was added. `allowed_remote_hosts` authorizes only `llm.iec.inventec` for `glm`; the `deepseek` and `lmstudio` lists are empty. Hosts must be lowercase names, never IP literals; every other host is refused as CONFIGURATION until a protected, independently reviewed RoE change adds it. The gateway certificate comes from the internal company CA, so runs must point `SSL_CERT_FILE` at that CA. Model-worker resource limits live in `MODEL_WORKER_RLIMITS` in `security_harness/limits.py` (2 GiB address space, 512 MiB per-process data, 30 s CPU, 1 MiB per output file, 128 descriptors). Real LM Studio Nemotron/Qwen acceptance and larger GLM v3 live samples remain pending.
+Blind reviews, repeated observations, human identity, and model-family comparisons have separate acceptance requirements. New LM Studio code has offline/loopback-fixture coverage; real Nemotron weights/server/schema behavior are still pending. No arbitrary model registry or automatic model download was added. `allowed_remote_hosts` authorizes only `llm.iec.inventec` for `glm`; the `deepseek` and `lmstudio` lists are empty. Hosts must be lowercase names, never IP literals; every other host is refused as CONFIGURATION until a protected, independently reviewed RoE change adds it. The gateway certificate comes from the internal company CA, so runs may point `GLM_CA_BUNDLE` (or global `SSL_CERT_FILE`) at that CA; per-provider `*_CA_BUNDLE` settings (`GLM_CA_BUNDLE`, `DEEPSEEK_CA_BUNDLE`, `LMSTUDIO_CA_BUNDLE`) are scoped strictly to the matching provider's worker and HTTP client, must be existing, non-symlink, readable regular files, and never disable TLS verification. Model-worker resource limits live in `MODEL_WORKER_RLIMITS` in `security_harness/limits.py` (2 GiB address space, 512 MiB per-process data, 30 s CPU, 1 MiB per output file, 128 descriptors). Real LM Studio Nemotron/Qwen acceptance and larger GLM v3 live samples remain pending.
 
 
 ## Recovery and AWS CLI setup

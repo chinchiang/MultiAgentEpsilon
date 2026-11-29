@@ -272,3 +272,46 @@ def test_local_adapter_full_review_scoring_and_cleanup(tmp_path, monkeypatch):
     assert [r.method for r in wire] == ['GET', 'POST', 'GET', 'POST']
     assert not (tmp_path / '.state/runs' / report['run_id']).exists()
     assert MODEL in path.read_text() and BASE not in path.read_text()
+
+
+def test_lmstudio_http_and_configured_adapter_use_ca_bundle(tmp_path, monkeypatch):
+    from security_harness.llm import config
+    from security_harness.llm.transport import JsonHTTP
+    from tests.test_model_hardening import bound_roe_digest
+
+    ca = tmp_path / 'lmstudio-ca.pem'
+    ca.write_text('synthetic-lmstudio-ca')
+    seen_verify = []
+    real_async_client = httpx.AsyncClient
+
+    class SpyAsyncClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            seen_verify.append(kwargs.get('verify'))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, 'AsyncClient', SpyAsyncClient)
+    payload = json.dumps({'object': 'list', 'data': [{'id': MODEL}]}).encode()
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, headers={'content-type': 'application/json'},
+                                                             stream=httpx.ByteStream(payload)))
+    http = LMStudioHTTP(BASE, transport=transport, ca_bundle=str(ca))
+    assert asyncio.run(http.get(BASE + '/models', {}))['object'] == 'list'
+    assert seen_verify == [str(ca)]
+
+    monkeypatch.setenv('LMSTUDIO_MODEL_ID', MODEL)
+    monkeypatch.setenv('LMSTUDIO_BASE_URL', BASE)
+    monkeypatch.setenv('LMSTUDIO_CA_BUNDLE', str(ca))
+    adapter = config.configured_adapter('lmstudio', bound_roe_digest(), http=JsonHTTP(timeout_seconds=60))
+    assert isinstance(adapter.http, LMStudioHTTP)
+    assert adapter.http.ca_bundle == str(ca)
+    assert adapter.http.timeout_seconds == 60
+
+
+def test_configured_lmstudio_rejects_invalid_ca_bundle(tmp_path, monkeypatch):
+    from security_harness.llm import config
+    from tests.test_model_hardening import bound_roe_digest
+    monkeypatch.setenv('LMSTUDIO_MODEL_ID', MODEL)
+    monkeypatch.setenv('LMSTUDIO_BASE_URL', BASE)
+    monkeypatch.setenv('LMSTUDIO_CA_BUNDLE', str(tmp_path / 'missing-ca.pem'))
+    with pytest.raises(ModelError) as caught:
+        config.configured_adapter('lmstudio', bound_roe_digest())
+    assert caught.value.code == 'CONFIGURATION'
