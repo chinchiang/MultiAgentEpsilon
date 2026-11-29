@@ -37,7 +37,7 @@ MultiAgentEpsilon/
 
 ## 開始執行
 
-在專案目錄執行：
+在專案目錄執行（需使用 **Python 3.12**；若系統預設 `python3` 非 3.12，請改用 `python3.12`）：
 
 ```bash
 python3 -I scripts/bootstrap.py
@@ -160,6 +160,8 @@ The [architecture, flows, and full tree](docs/architecture-overview.zh-TW.md#en)
 | `SECURITY.md` | Security-reporting scope and channel availability |
 
 ## Run the pilot
+
+From the repository root (requires **Python 3.12**; use `python3.12` if the system default `python3` is a different version):
 
 ```bash
 python3 -I scripts/bootstrap.py
