@@ -3,6 +3,9 @@
 
 Start a real HTTP server, verify login and isolation, then remove owned state."""
 import argparse
+import fcntl
+from contextlib import ExitStack
+from uuid import uuid4
 import subprocess
 import sys
 import time
@@ -18,11 +21,32 @@ from security_harness.results import write_json
 
 def main(argv=None):
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    artifacts = ROOT / "artifacts"
+    artifacts.mkdir(exist_ok=True)
+    with (artifacts / "http-smoke.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = artifacts / "http-smoke.json"
+        report = {"run_id": str(uuid4()), "status": "RUNNING", "checks": {}, "transport": "real loopback HTTP"}
+        write_json(path, report)
+        try:
+            run_checks(report["checks"])
+        except BaseException as exc:
+            report.update(status="ERROR", error_type=type(exc).__name__)
+            write_json(path, report)
+            raise
+        report["status"] = "PASS"
+        write_json(path, report)
+        print("HTTP smoke PASS: database health, login, own read, cross-owner denial")
+
+
+def run_checks(checks):
     dsn = database_url()
-    schema, passwords = seed(dsn)
-    process = subprocess.Popen([sys.executable, str(ROOT / "scripts/serve_fixture.py"), "--schema", schema],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
+    with ExitStack() as stack:
+        schema, passwords = seed(dsn)
+        stack.callback(cleanup, dsn, schema)
+        process = subprocess.Popen([sys.executable, str(ROOT / "scripts/serve_fixture.py"), "--schema", schema],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stack.callback(stop_server, process)
         with httpx.Client(base_url="http://127.0.0.1:18765", timeout=3, trust_env=False, follow_redirects=False) as client:
             for _ in range(40):
                 if process.poll() is not None:
@@ -43,22 +67,23 @@ def main(argv=None):
                 tokens[name] = {"Authorization": "Bearer " + response.json()["access_token"]}
             own = client.get("/items/1", headers=tokens["alice"])
             denied = client.get("/items/1", headers=tokens["bob"])
-            checks = {"database_health": True, "real_http_login": True,
-                      "owner_read": own.status_code == 200 and own.json().get("value") == "alice-private",
-                      "same_role_other_owner_denied": denied.status_code == 404 and "alice-private" not in denied.text}
-            write_json(ROOT / "artifacts/http-smoke.json", {"checks": checks, "transport": "real loopback HTTP"})
+            checks.update({
+                "database_health": True, "real_http_login": True,
+                "owner_read": own.status_code == 200 and own.json().get("value") == "alice-private",
+                "same_role_other_owner_denied": denied.status_code == 404 and "alice-private" not in denied.text,
+            })
             if not all(checks.values()):
                 raise RuntimeError("HTTP authorization smoke failed")
-            print("HTTP smoke PASS: database health, login, own read, cross-owner denial")
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        cleanup(dsn, schema)
+
+
+def stop_server(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
 
 
 if __name__ == "__main__":

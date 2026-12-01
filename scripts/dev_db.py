@@ -31,11 +31,19 @@ def docker(*args, check=True):
                           env=docker_environment())
 
 
-def owned():
-    current = docker("inspect", NAME, check=False)
-    if current.returncode:
+def inspect_named(kind, name):
+    options = ["--all"] if kind == "container" else []
+    field = "{{.Names}}" if kind == "container" else "{{.Name}}"
+    names = docker(kind, "ls", *options, "--filter", f"name={name}", "--format", field)
+    if name not in names.stdout.splitlines():
         return None
-    data = json.loads(current.stdout)[0]
+    return json.loads(docker(kind, "inspect", name).stdout)[0]
+
+
+def owned():
+    data = inspect_named("container", NAME)
+    if data is None:
+        return None
     if data.get("Config", {}).get("Labels", {}).get("epsilon.fixture") != "synthetic-only":
         raise RuntimeError("container name belongs to another workload")
     return data
@@ -64,11 +72,10 @@ def start():
         ready()
         print("PostgreSQL fixture already ready")
         return
-    network = docker("network", "inspect", NETWORK, check=False)
-    if network.returncode:
+    info = inspect_named("network", NETWORK)
+    if info is None:
         docker("network", "create", "--label", LABEL, NETWORK)
     else:
-        info = json.loads(network.stdout)[0]
         if info.get("Labels", {}).get("epsilon.fixture") != "synthetic-only":
             raise RuntimeError("network is not the owned fixture network")
     image = json.loads((ROOT / "security/tools.lock.json").read_text())["postgres"]["image"]
@@ -99,9 +106,8 @@ def stop():
     if owned():
         docker("rm", "--force", NAME)
     # 除非擁有權與隔離仍符合預期，否則不移除網路。 / Do not remove networks unless ownership and isolation are still as expected.
-    current = docker("network", "inspect", NETWORK, check=False)
-    if current.returncode == 0:
-        info = json.loads(current.stdout)[0]
+    info = inspect_named("network", NETWORK)
+    if info is not None:
         if info.get("Labels", {}).get("epsilon.fixture") == "synthetic-only" and not info.get("Containers"):
             docker("network", "rm", NETWORK)
     STATE.unlink(missing_ok=True)
