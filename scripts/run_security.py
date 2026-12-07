@@ -146,7 +146,8 @@ def main(audit, defer_final=False):
                 from security_harness.isolation import cleanup_run
                 try:
                     process = run_isolation_worker([sys.executable, "-I", str(ROOT / "scripts/isolation_worker.py"),
-                                                    str(candidate), variant, audit.data["run_id"]], roe["max_seconds"],
+                                                    str(candidate), variant, audit.data["run_id"],
+                                                    str(roe["max_seconds"])], roe["max_seconds"],
                                                     audit.data["run_id"])
                 finally:
                     cleanup_run(audit.data["run_id"])

@@ -224,7 +224,7 @@ def retried(monkeypatch, outcomes):
     """以預先安排的結果取代單輪評估，回傳呼叫紀錄。 / Replace the single evaluation with scripted outcomes; return the calls."""
     calls = []
 
-    def once(candidate, variant, run_id):
+    def once(candidate, variant, run_id, limit=None):
         calls.append((candidate, variant, run_id))
         outcome = outcomes[len(calls) - 1]
         if isinstance(outcome, BaseException):
@@ -265,9 +265,65 @@ def test_only_a_bridge_deadline_is_retried(monkeypatch, error):
     assert len(calls) == 1
 
 
-def test_evaluation_deadline_fits_twice_inside_the_worker_deadline():
+def test_one_evaluation_and_the_reserve_fit_inside_the_worker_deadline():
+    # 第二輪是否放得下由執行當下的剩餘預算決定，不再假設建置時間可以忽略。 / Whether a second attempt fits is decided by
+    # the budget left at run time; setup time is no longer assumed to be negligible.
     roe = json.loads((ROOT / "security/roe.json").read_text())
-    assert 2 * isolation.EVALUATION_SECONDS < roe["max_seconds"]
+    assert isolation.EVALUATION_SECONDS + isolation.BUDGET_RESERVE_SECONDS < roe["max_seconds"]
+
+
+class Clock:
+    """假的 monotonic 時鐘：每輪評估依安排推進秒數，並記錄收到的期限。 / A fake monotonic clock: each evaluation advances
+    it by a scripted number of seconds and records the limit it was given."""
+
+    def __init__(self, monkeypatch, outcomes):
+        self.now, self.limits, self.outcomes = 1000.0, [], list(outcomes)
+        monkeypatch.setattr(isolation.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(isolation, "_run_once", self.once)
+
+    def once(self, candidate, variant, run_id, limit=None):
+        self.limits.append(limit)
+        seconds, outcome = self.outcomes.pop(0)
+        self.now += seconds
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+def test_budget_caps_each_evaluation_before_the_outer_timeout(monkeypatch):
+    clock = Clock(monkeypatch, [(5, {"cases": [], "isolation": {}})])
+    assert isolation.run_isolated(ROOT, budget=120)["isolation"] == {"bridge_attempts": 1}
+    assert clock.limits == [1000.0 + 120 - isolation.BUDGET_RESERVE_SECONDS]
+
+
+def test_repeat_runs_when_the_remaining_budget_covers_another_attempt(monkeypatch):
+    clock = Clock(monkeypatch, [(30, isolation.DeadlineExceeded("late")), (30, {"cases": [], "isolation": {}})])
+    assert isolation.run_isolated(ROOT, budget=120)["isolation"] == {"bridge_attempts": 2}
+    assert len(clock.limits) == 2 and clock.limits[0] == clock.limits[1]
+
+
+def test_repeat_is_skipped_when_the_remaining_budget_is_shorter_than_the_first_attempt(monkeypatch):
+    # 慢速 daemon 上第一輪連建置用掉 60 秒，剩下 50 秒放不下同樣長的一輪：直接回報逾時，不讓外層逾時截斷第二輪。 /
+    # On a slow daemon the first attempt takes 60 seconds with setup; the 50 seconds left cannot hold another, so the
+    # deadline is reported instead of letting the outer timeout cut a second attempt short.
+    clock = Clock(monkeypatch, [(60, isolation.DeadlineExceeded("first")), (1, {"cases": [], "isolation": {}})])
+    with pytest.raises(isolation.DeadlineExceeded, match="^first$"):
+        isolation.run_isolated(ROOT, budget=120)
+    assert len(clock.limits) == 1
+
+
+def test_without_a_budget_the_repeat_is_unconditional(monkeypatch):
+    clock = Clock(monkeypatch, [(500, isolation.DeadlineExceeded("late")), (1, {"cases": [], "isolation": {}})])
+    assert isolation.run_isolated(ROOT)["isolation"] == {"bridge_attempts": 2}
+    assert clock.limits == [None, None]
+
+
+@pytest.mark.parametrize("budget", [isolation.BUDGET_RESERVE_SECONDS, 0, -1, True, "120", float("nan")])
+def test_invalid_budget_is_rejected_before_any_evaluation(monkeypatch, budget):
+    clock = Clock(monkeypatch, [])
+    with pytest.raises(ValueError, match="^invalid isolation budget$"):
+        isolation.run_isolated(ROOT, budget=budget)
+    assert clock.limits == []
 
 
 class Sessions:

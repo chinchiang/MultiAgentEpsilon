@@ -41,6 +41,24 @@ def test_orchestrator_blocks_incomplete_worker_output(tmp_path, monkeypatch, cas
     assert data["records"][-1]["execution"] == "ERROR"
 
 
+def test_isolation_worker_receives_the_outer_timeout_as_its_budget(tmp_path, monkeypatch):
+    # worker 依同一個 RoE 期限安排重跑；兩者不同步時，重跑可能被外層逾時截斷。 / The worker plans its repeat against the
+    # same RoE deadline; if the two drift apart, the outer timeout can cut the repeat short.
+    monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    audit = AuditRun(tmp_path, "security")
+    run_security.plan(audit, tmp_path, "fixed")
+    monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
+    monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
+    monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
+    max_seconds = json.loads((ROOT / "security/roe.json").read_text())["max_seconds"]
+    with patch.object(run_security, "run_isolation_worker",
+                      return_value=subprocess.CompletedProcess([], 1, "{}", "")) as worker:
+        run_security.main(audit)
+    command, timeout = worker.call_args.args[:2]
+    assert command[-1] == str(max_seconds) and timeout == max_seconds
+
+
 @pytest.mark.parametrize("changed", ["roe.json", "policy.json", "tools.lock.json"])
 def test_configuration_changed_after_planning_blocks_before_any_gate(tmp_path, monkeypatch, changed):
     # 換行不影響 JSON 或 RoE 是否合法，只改變雜湊；tools.lock.json 只屬於評估者摘要。 / A trailing newline keeps the
