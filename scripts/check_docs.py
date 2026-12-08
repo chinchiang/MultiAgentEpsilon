@@ -4,6 +4,7 @@ avoided glossary terms."""
 import argparse
 import ast
 import io
+import json
 import re
 import sys
 import tokenize
@@ -138,6 +139,51 @@ def avoided_term_errors(name, source, tree, avoided):
     return errors
 
 
+SKILLS_LOCK = 'skills-lock.json'
+# 只接受這些來源的 skill；新增來源需要可信審查。 / Skills are accepted only from these sources; adding one needs a
+# trusted review.
+SKILL_SOURCES = ('mattpocock/skills',)
+SKILL_FIELDS = {'source', 'commit', 'sourceType', 'skillPath', 'computedHash'}
+SKILL_NAME = re.compile(r'[a-z0-9][a-z0-9-]*')
+
+
+def unique_object(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError('duplicate key')
+    return dict(pairs)
+
+
+def skills_lock_errors(root):
+    """skill 鎖定檔的每一筆都須釘在完整 commit 與內容雜湊上，來源限定、路徑留在 skills/ 之下；格式不符即列出錯誤。
+
+Every entry of the skill lock must be pinned to a full commit and a content hash, from an allowed source, with its
+    path under skills/; report an error for anything else.
+    """
+    path = Path(root, SKILLS_LOCK)
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('not a regular file')
+        lock = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return [f'{SKILLS_LOCK}: unreadable / 無法讀取']
+    if (not isinstance(lock, dict) or set(lock) != {'version', 'skills'} or type(lock['version']) is not int
+            or lock['version'] != 2 or not isinstance(lock['skills'], dict) or not lock['skills']):
+        return [f'{SKILLS_LOCK}: expected version 2 with a non-empty skills object / 須為第 2 版且 skills 不可為空']
+    errors = []
+    for name, entry in sorted(lock['skills'].items()):
+        if (not SKILL_NAME.fullmatch(name) or not isinstance(entry, dict) or set(entry) != SKILL_FIELDS
+                or entry['source'] not in SKILL_SOURCES or entry['sourceType'] != 'github'
+                or not isinstance(entry['commit'], str) or not re.fullmatch('[0-9a-f]{40}', entry['commit'])
+                or not isinstance(entry['computedHash'], str)
+                or not re.fullmatch('[0-9a-f]{64}', entry['computedHash'])
+                or not isinstance(entry['skillPath'], str)
+                or not re.fullmatch(rf'skills(?:/[a-z0-9][a-z0-9-]*)*/{re.escape(name)}/SKILL\.md',
+                                    entry['skillPath'])):
+            errors.append(f'{SKILLS_LOCK}: {name!r} is not pinned to an allowed source, commit and hash / '
+                          '未釘住允許的來源、commit 與雜湊')
+    return errors
+
 def validate(paths, root=ROOT):
     errors = []
     # 可信名詞表的避用詞一律適用，候選不能同時刪掉避用詞又使用它；候選新增的避用詞也一併檢查。 / The trusted
@@ -179,6 +225,8 @@ def validate(paths, root=ROOT):
         errors.append('repository tree markers missing / 缺少目錄樹標記')
     elif text.split(START, 1)[1].split(END, 1)[0].strip() != repository_tree(paths):
         errors.append('repository tree is stale / 目錄樹尚未同步')
+    if SKILLS_LOCK in paths:
+        errors.extend(skills_lock_errors(root))
     for name in paths:
         path = root / name
         if path.suffix == '.mmd':
