@@ -7,6 +7,7 @@ import pytest
 
 from security_harness.results import decide, result
 from tests.dependency_evidence import clean_evidence
+from tests.isolation_evidence import clean_isolation
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / "security/policy.json").read_text())
 NOW = datetime.now(timezone.utc)
@@ -18,6 +19,7 @@ def records():
     output[0]["packages"], output[0]["sca"] = clean_evidence(3, NOW)
     output[-1]["cases"] = [{"case": c, "passed": True} for c in POLICY["gate_contracts"]["AUTH"]["case_ids"]]
     output[-1]["coverage_count"] = len(output[-1]["cases"])
+    output[-1]["isolation"] = clean_isolation()
     output[1]['evidence'] = {'coverage': {'status': 'COMPLETE', 'selected_files': 3,
         'selected_bytes': 30, 'scanned_leaves': 3, 'scanned_bytes': 30, 'expanded_bytes': 30,
         'archives': 0, 'history_blobs': 0, 'unsupported_files': 0, 'history_head': 'a' * 40}, 'findings': []}
@@ -32,6 +34,54 @@ def judge(rows, policy=POLICY):
 
 def test_zero_findings_with_coverage_is_allowed():
     assert judge(records()) == "ALLOW"
+
+
+def without(field):
+    return lambda evidence: evidence.pop(field)
+
+
+def setting(field, value, inner=None):
+    def change(evidence):
+        (evidence[inner] if inner else evidence)[field] = value
+    return change
+
+
+@pytest.mark.parametrize("change", [
+    lambda evidence: evidence.clear(),
+    without("network"), setting("network", "bridge"), setting("readonly_root", False),
+    setting("readonly_root", "true"), setting("user", "0:0"), setting("verified", []),
+    setting("verified", ["network", "readonly_root"]), without("verified"),
+    without("database"), setting("database", "isolated"), setting("network", "host", "database"),
+    setting("readonly_root", False, "database"), setting("user", "10001:10001", "database"),
+    setting("verified", ["network"], "database"),
+    without("candidate_lock_sha256"), setting("runtime_lock_sha256", "B" * 64),
+    setting("candidate_lock_sha256", "b" * 63),
+    without("bridge_attempts"), setting("bridge_attempts", 3), setting("bridge_attempts", True),
+], ids=["empty", "no-network", "bridge-network", "writable-root", "string-readonly-root", "root-user",
+        "nothing-verified", "two-verified", "no-verified", "no-database", "database-not-a-record",
+        "database-host-network", "database-writable-root", "database-candidate-user", "database-one-verified",
+        "no-candidate-lock", "uppercase-runtime-lock", "short-candidate-lock", "no-bridge-attempts",
+        "three-bridge-attempts", "boolean-bridge-attempts"])
+def test_completed_authorization_without_verified_isolation_blocks(change):
+    rows = records()
+    change(rows[-1]["isolation"])
+    assert judge(rows) == "BLOCK"
+
+
+@pytest.mark.parametrize("value", [None, [], "isolated"])
+def test_completed_authorization_without_an_isolation_record_blocks(value):
+    rows = records()
+    rows[-1]["isolation"] = value
+    assert judge(rows) == "BLOCK"
+    del rows[-1]["isolation"]
+    assert judge(rows) == "BLOCK"
+
+
+def test_verified_controls_listed_twice_cannot_replace_a_missing_one():
+    rows = records()
+    controls = rows[-1]["isolation"]["verified"]
+    controls[controls.index("network")] = "user"
+    assert judge(rows) == "BLOCK"
 
 
 @pytest.mark.parametrize('head', [None, '', 'HEAD', 'A' * 40, 'a' * 39])

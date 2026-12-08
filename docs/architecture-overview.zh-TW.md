@@ -239,6 +239,7 @@ MultiAgentEpsilon/
 │   ├── conftest.py
 │   ├── dependency_evidence.py
 │   ├── fake_github.py
+│   ├── isolation_evidence.py
 │   ├── model_evidence.py
 │   ├── model_support.py
 │   ├── test_adversarial_authorization.py

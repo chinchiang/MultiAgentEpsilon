@@ -17,6 +17,7 @@ from security_harness.github_trust import HeadPush, parse_time as publisher_time
 from security_harness.results import result, subject_digest
 from security_harness.github_readonly import GitHubReader
 from tests.dependency_evidence import clean_evidence
+from tests.isolation_evidence import clean_isolation
 from tests.fake_github import FakeGitHub
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,7 +76,8 @@ def bundle():
                       "scanned_leaves": 1, "scanned_bytes": 1, "expanded_bytes": 0, "archives": 0,
                       "history_blobs": 1, "unsupported_files": 0, "history_head": "b"*40}, "findings": []}),
                result("AUTH", "COMPLETED", "test", len(policy["gate_contracts"]["AUTH"]["case_ids"]), 0, subject, "f"*64, "synthetic", run_id=run_id,
-                      cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]])]
+                      cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]],
+                      isolation=clean_isolation())]
     records[0]["packages"], records[0]["sca"] = clean_evidence(23, now)
     for record in records:
         record["created_at"] = now.isoformat()
@@ -159,6 +161,20 @@ def test_junit_cannot_inflate_coverage_with_duplicate_or_unnamed_tests(bundle, a
     with pytest.raises(publisher.Denied, match='JUNIT_IDENTITY|JUNIT_COUNTS'):
         publisher.validate_bundle(**bundle)
 
+
+
+@pytest.mark.parametrize("report, code", [("11111111", "GATE_REJECTED"), ("22222222", "NEGATIVE_GATES")],
+                         ids=["fixed", "seeded-defect"])
+@pytest.mark.parametrize("change", [
+    lambda auth: auth.pop("isolation"),
+    lambda auth: auth["isolation"].update(network="bridge"),
+    lambda auth: auth["isolation"]["database"]["verified"].remove("network"),
+], ids=["no-isolation", "bridge-network", "database-network-unverified"])
+def test_authorization_evidence_without_verified_isolation_is_never_published(bundle, report, code, change):
+    path = next(p for p in bundle["files"] if report in p and p.endswith("/report.json"))
+    mutate_json(bundle, path, lambda data: change(next(r for r in data["records"] if r["gate"] == "AUTH")))
+    with pytest.raises(publisher.Denied, match=code):
+        publisher.validate_bundle(**bundle)
 
 EXPECTED_DENIAL = {
     "app": "SHARED_ACTIONS_APP",
