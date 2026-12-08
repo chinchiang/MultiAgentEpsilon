@@ -108,7 +108,9 @@ def test_a_bypass_list_the_token_cannot_read_is_unknown_not_drift():
     hidden = template()
     del hidden['bypass_actors']
     result = monitor_ruleset.assess(BRANCH, [hidden])
-    assert (result['decision'], result['failed'], result['unknown']) == ('OK', [], ['no_bypass'])
+    # 讀不到不等於沒有 bypass：監看失敗，但不誤報成漂移。 / Unreadable is not the same as no bypass: the monitor
+    # fails, without misreporting drift.
+    assert (result['decision'], result['failed'], result['unknown']) == ('ERROR', [], ['no_bypass'])
     assert result['protections']['no_bypass'] is False
 
 
@@ -142,12 +144,15 @@ def test_drift_exits_nonzero_and_names_the_protection(tmp_path, capsys):
     assert '::warning::' not in capsys.readouterr().out
 
 
-def test_unknown_bypass_exits_zero_with_a_warning(tmp_path, capsys):
+def test_an_unreadable_bypass_list_exits_nonzero_with_an_error(tmp_path, capsys):
     hidden = template()
     del hidden['bypass_actors']
     reader, _ = make_reader([hidden])
-    assert monitor_ruleset.main(['--output', str(tmp_path / 'out.json')], reader) == 0
-    assert '::warning::no_bypass is unknown' in capsys.readouterr().out
+    assert monitor_ruleset.main(['--output', str(tmp_path / 'out.json')], reader) == 1
+    written = json.loads((tmp_path / 'out.json').read_text())
+    assert (written['decision'], written['failed'], written['unknown']) == ('ERROR', [], ['no_bypass'])
+    out = capsys.readouterr().out
+    assert '::error::no_bypass is unknown' in out and '::warning::' not in out
 
 
 @pytest.mark.parametrize('path', ['branches/main', 'rulesets?includes_parents=true', 'rulesets/24512048'])
@@ -183,4 +188,4 @@ def test_a_hidden_bypass_list_beside_a_visible_empty_one_is_still_unknown():
     visible = template()
     visible['id'] = 2
     result = monitor_ruleset.assess(BRANCH, [hidden, visible])
-    assert (result['decision'], result['failed'], result['unknown']) == ('OK', [], ['no_bypass'])
+    assert (result['decision'], result['failed'], result['unknown']) == ('ERROR', [], ['no_bypass'])
