@@ -274,6 +274,17 @@ def test_unreadable_worker_report_is_closed_as_blocking_and_cleaned(tmp_path, co
     assert data['cleanup']['completed'] and not (tmp_path / '.state/runs' / audit.data['run_id']).exists()
 
 
+def test_worker_report_without_the_fields_closing_reads_is_closed_as_blocking_and_cleaned(tmp_path):
+    audit = AuditRun(tmp_path, 'security')
+    report = audit.output / 'report.json'
+    command = [sys.executable, '-c', 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d["records"]; '
+               'json.dump(d, open(p, "w"))', str(report)]
+    assert supervise(tmp_path, audit, command, 10, no_containers) == 1
+    data = json.loads(report.read_text())
+    assert (data['run_id'], data['execution'], data['decision']) == (audit.data['run_id'], 'ERROR', 'BLOCK')
+    assert {'stage': 'supervisor', 'error_type': 'ValueError'} in data['errors']
+    assert data['cleanup']['completed'] and not (tmp_path / '.state/runs' / audit.data['run_id']).exists()
+
 def test_janitor_replaces_unparsable_security_evidence_instead_of_stalling(tmp_path, monkeypatch):
     monkeypatch.setattr(isolation, 'docker', FakeDocker())
     stale = AuditRun(tmp_path, 'security')
@@ -287,6 +298,21 @@ def test_janitor_replaces_unparsable_security_evidence_instead_of_stalling(tmp_p
     assert data['cleanup']['completed'] and 'private raw' not in (stale.output / 'report.json').read_text()
     assert sweep_stale(tmp_path) == []
 
+
+def test_janitor_replaces_security_evidence_without_the_fields_closing_reads_instead_of_stalling(tmp_path,
+                                                                                                 monkeypatch):
+    monkeypatch.setattr(isolation, 'docker', FakeDocker())
+    stale = AuditRun(tmp_path, 'security')
+    supervision.prepare_run(tmp_path, stale.data['run_id'], 'security')
+    del stale.data['records']
+    stale.save()
+    monkeypatch.setattr(supervision, 'owner_alive', lambda marker: False)
+    assert sweep_stale(tmp_path) == [stale.data['run_id']]
+    data = json.loads((stale.output / 'report.json').read_text())
+    assert (data['run_id'], data['execution'], data['decision']) == (stale.data['run_id'], 'CANCELLED', 'BLOCK')
+    assert {'stage': 'janitor', 'error_type': 'ValueError'} in data['errors']
+    assert data['cleanup']['completed']
+    assert sweep_stale(tmp_path) == []
 
 def test_worker_that_refuses_the_plan_is_recorded_as_a_plan_mismatch(tmp_path, monkeypatch):
     audit = AuditRun(tmp_path, 'security')

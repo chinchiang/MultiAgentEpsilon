@@ -6,6 +6,8 @@ import json
 import os
 import threading
 
+import pytest
+from security_harness.audit import AuditRun
 from security_harness.lifecycle import SecurityContainers
 from security_harness.llm import lifecycle as model_life
 
@@ -50,8 +52,9 @@ def test_regular_reports_and_symlinks_keep_their_behaviour(tmp_path):
     folder = tmp_path / 'artifacts' / run_id
     folder.mkdir(parents=True)
     report = folder / 'report.json'
-    report.write_text(json.dumps({'run_id': run_id, 'execution': 'COMPLETED'}))
-    assert SecurityContainers(tmp_path, run_id).load() == ({'run_id': run_id, 'execution': 'COMPLETED'}, None)
+    evidence = AuditRun(tmp_path, 'security').data | {'run_id': run_id}
+    report.write_text(json.dumps(evidence))
+    assert SecurityContainers(tmp_path, run_id).load() == (evidence, None)
     elsewhere = tmp_path / 'forged.json'
     elsewhere.write_text(report.read_text())
     report.unlink()
@@ -87,3 +90,23 @@ def test_process_registration_read_does_not_block_on_a_fifo(tmp_path):
     os.mkfifo(work / 'groups' / '4242.json')
     assert call_without_blocking(work / 'groups' / '4242.json',
                                  lambda: raised(lambda: supervision.stop_registered(work))) == 'ValueError'
+
+
+MISSING = object()
+
+
+@pytest.mark.parametrize('field, value', [
+    ('records', MISSING), ('records', {}), ('records', [{}]), ('records', ['G1']), ('errors', MISSING),
+    ('errors', 'none'), ('stage', MISSING), ('execution', MISSING), ('execution', None), ('decision', MISSING),
+    ('operation', MISSING), ('subject_digest', MISSING), ('policy_digest', MISSING), ('reasons', 7)])
+def test_security_report_without_the_fields_closing_reads_is_not_loaded(tmp_path, field, value):
+    # 報告目錄可被同 uid 程序改寫；身分相符但缺欄位的報告不可讓收尾拋出 KeyError。 / The report directory is
+    # writable by any process under the same uid; a report whose identity matches but lacks a field must not make
+    # closing raise a KeyError.
+    audit = AuditRun(tmp_path, 'security')
+    if value is MISSING:
+        del audit.data[field]
+    else:
+        audit.data[field] = value
+    audit.save()
+    assert SecurityContainers(tmp_path, audit.data['run_id']).load() == (None, 'ValueError')
