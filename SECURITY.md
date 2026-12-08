@@ -10,7 +10,7 @@
 
 回報內容請只使用合成資料，不要附上真實憑證或個人資料。
 
-目前私人弱點回報尚未啟用，啟用 API 回覆 403（2026-10-09）；需由擁有者在 Settings → Code security 啟用。上方連結的可用性須先確認，尚未啟用時請先要求擁有者建立私人回報管道，勿公開弱點細節。
+私人弱點回報已啟用（2026-12-08 以 API 讀回 `enabled: true`）；上方連結即可建立私下回報。
 
 <a id="en"></a>
 
@@ -18,6 +18,6 @@
 
 This repository deliberately includes vulnerable synthetic targets. Known weaknesses in `fixture_app` are intentional and do not need vulnerability reports.
 
-For harness vulnerabilities—gate bypass, execution outside isolation, forged evidence, or secret disclosure—do not open a public issue or PR. Use GitHub [private vulnerability reporting](https://github.com/chinchiang/MultiAgentEpsilon/security/advisories/new) once enabled, and include synthetic reproduction steps and affected commits. Never attach real credentials or personal data.
+For harness vulnerabilities—gate bypass, execution outside isolation, forged evidence, or secret disclosure—do not open a public issue or PR. Use GitHub [private vulnerability reporting](https://github.com/chinchiang/MultiAgentEpsilon/security/advisories/new) and include synthetic reproduction steps and affected commits. Never attach real credentials or personal data.
 
-As of 2026-10-09, private reporting is disabled and the enable API returns 403. The owner must enable it in Settings → Code security. Verify that the channel is available first; if not, ask the owner to establish a private channel before transmitting vulnerability details. The link alone does not establish a working reporting channel.
+Private vulnerability reporting is enabled (read back through the API as `enabled: true` on 2026-12-08); the link above opens a private report.

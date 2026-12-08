@@ -4,7 +4,7 @@
 
 # 離線突變測試與性質測試
 
-現有九種人工授權缺陷變體持續保留。新增 `scripts/mutation_check.py` 自動以 Python AST 產生單一條件變更，檢驗測試是否確實攔截退化；Hypothesis 則產生輸入並縮減失敗反例。兩者用途不同，測試階段皆不需要外部服務、模型金鑰或 E2B。
+現有 30 個人工授權缺陷變體（`tests/test_adversarial_authorization.py` 的 `MUTATIONS`）持續保留。新增 `scripts/mutation_check.py` 自動以 Python AST 產生單一條件變更，檢驗測試是否確實攔截退化；Hypothesis 則產生輸入並縮減失敗反例。兩者用途不同，測試階段皆不需要外部服務、模型金鑰或 E2B。
 
 ## 安裝與執行
 
@@ -67,7 +67,7 @@ Hypothesis 使用固定可重現設定、每項性質最多 80 個案例、停�
 
 # Offline mutation and property testing
 
-The existing nine hand-authored authorization mutations remain. `scripts/mutation_check.py` adds automatic single-predicate Python AST mutations to check whether tests detect regressions. Hypothesis generates inputs and shrinks failing examples. Neither test phase needs external services, model keys, or E2B.
+The existing 30 hand-authored authorization mutations (`MUTATIONS` in `tests/test_adversarial_authorization.py`) remain. `scripts/mutation_check.py` adds automatic single-predicate Python AST mutations to check whether tests detect regressions. Hypothesis generates inputs and shrinks failing examples. Neither test phase needs external services, model keys, or E2B.
 
 ## Installation and execution
 
