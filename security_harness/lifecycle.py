@@ -120,6 +120,24 @@ The security worker's environment: the base environment plus the docker configur
     return child_environment(environ, SECURITY_WORKER_EXTRA)
 
 
+# 收尾讀取的報告欄位與型別；缺少或型別不符時，收尾會拋出 KeyError 或 TypeError。 / The report fields closing reads,
+# with their types; a missing field or another type would make closing raise a KeyError or TypeError.
+REPORT_FIELDS = {'operation': (str,), 'stage': (str,), 'execution': (str,), 'decision': (str,),
+                 'records': (list,), 'errors': (list,), 'subject_digest': (str, type(None)),
+                 'policy_digest': (str, type(None))}
+
+
+def check_report_fields(data):
+    """報告缺少收尾讀取的欄位或型別不符時拋出 ValueError。 / Raise ValueError when the report lacks a field
+    closing reads or holds another type there."""
+    if any(not isinstance(data.get(field, ...), types) for field, types in REPORT_FIELDS.items()):
+        raise ValueError('invalid evidence fields')
+    if not isinstance(data.get('reasons', []), list):
+        raise ValueError('invalid evidence fields')
+    if any(not isinstance(record, dict) or not isinstance(record.get('gate'), str) for record in data['records']):
+        raise ValueError('invalid evidence records')
+
+
 class SecurityContainers:
     """security 角色在接縫上的外部資源：這次執行的容器，正常收尾與 janitor 回收都經過這裡清除。
 
@@ -140,8 +158,9 @@ The security role's external resources at the seam: the run's containers, remove
         return self.root / 'artifacts' / self.run_id / 'report.json'
 
     def load(self):
-        """讀回 worker 最後原子保存的報告；無法解析時回傳 None 與例外型別。 / Read back the worker's last atomically
-        persisted report; when it cannot be parsed, return None and the exception type."""
+        """讀回 worker 最後原子保存的報告；無法解析或缺少收尾欄位時回傳 None 與例外型別。 / Read back the worker's
+        last atomically persisted report; when it cannot be parsed or lacks a field closing reads, return None and
+        the exception type."""
         try:
             # 不跟隨符號連結、只讀一般檔案（FIFO 不會卡住）並限制大小；報告目錄可被同 uid 程序改寫。 / Never follow a
             # symlink, read only a regular file (a FIFO cannot block) and bound the size: the report directory is
@@ -149,6 +168,7 @@ The security role's external resources at the seam: the run's containers, remove
             data = json.loads(read_regular(self.report_path(), REPORT_LIMIT))
             if not isinstance(data, dict) or data.get('run_id') != self.run_id:
                 raise ValueError('invalid evidence identity')
+            check_report_fields(data)
             return data, None
         except (OSError, ValueError) as exc:
             return None, type(exc).__name__
