@@ -157,7 +157,7 @@ def teardown_driver(root, parent):
     sweep_stale(root)
 
 
-@pytest.mark.parametrize('signum', [signal.SIGTERM, signal.SIGINT, signal.SIGKILL])
+@pytest.mark.parametrize('signum', [signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGKILL])
 def test_parent_cancellation_and_sigkill_reap_real_aws_group(tmp_path, signum):
     parent = setup_driver(tmp_path)
     try:
@@ -177,6 +177,28 @@ def test_parent_cancellation_and_sigkill_reap_real_aws_group(tmp_path, signum):
     finally:
         teardown_driver(tmp_path, parent)
 
+
+def test_worker_stops_its_paid_call_once_its_supervisor_is_killed(tmp_path):
+    # supervisor 被 SIGKILL 時無法收尾；worker 必須自行從 lifeline 察覺，不可等到 janitor 回收前都還在發付費呼叫。 /
+    # A supervisor killed with SIGKILL cannot finalize; the worker must notice through its lifeline rather than keep
+    # making paid calls until a janitor reaps the run.
+    parent = setup_driver(tmp_path)
+    try:
+        wait_for(lambda: (tmp_path / 'aws-pids').exists())
+        run_id = (tmp_path / 'run-id').read_text()
+        groups = [json.loads(p.read_text()) for p in (tmp_path / '.state/runs' / run_id / 'groups').glob('*.json')]
+        worker = next(g for g in groups if g['role'] == 'worker')
+        parent.kill()
+        parent.wait(timeout=10)
+        wait_for(lambda: not alive(worker['pid']))
+        wait_for(lambda: all(not alive(int(pid)) for pid in (tmp_path / 'aws-pids').read_text().split()))
+        # 第二個 provider 一次呼叫都沒發。 / The second provider was never called.
+        assert report_at(tmp_path)['checks'][1]['status'] == 'NOT_RUN'
+        assert sweep_stale(tmp_path) == [run_id]
+        data = report_at(tmp_path)
+        assert data['checks'][0]['status'] == 'CANCELLED' and data['checks'][1]['status'] == 'NOT_RUN'
+    finally:
+        teardown_driver(tmp_path, parent)
 
 def test_worker_sigkill_cannot_orphan_aws_or_publish_success(tmp_path):
     parent = setup_driver(tmp_path)

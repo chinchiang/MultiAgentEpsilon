@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -166,6 +167,32 @@ def gated_command(command, gated=True):
     if not gated:
         return list(command)
     return [sys.executable, '-I', str(SOURCE_ROOT / 'scripts/model_process.py'), *command]
+
+
+def watch_lifeline(loop, lost, fd=0):
+    """stdin 是 supervisor 保留的管線時，於讀到 EOF（supervisor 已死亡）時呼叫 lost；回傳是否開始監看。
+
+When stdin is the pipe the supervisor keeps open, call lost on EOF, which means the supervisor died. Return whether
+    the watch started.
+    """
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            return False
+    except OSError:
+        return False
+
+    def readable():
+        try:
+            closed = os.read(fd, 64) == b''
+        except BlockingIOError:
+            return
+        except OSError:
+            closed = True
+        if closed:
+            loop.remove_reader(fd)
+            lost()
+    loop.add_reader(fd, readable)
+    return True
 
 
 def register_group(work, pid, role='child'):
@@ -364,7 +391,10 @@ Start the worker through the gate, release it only after durable registration, w
                 gated_command(command), cwd=self.root, start_new_session=True, stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 env={**env, 'TMPDIR': str(temporary_directory(self.run_id))})
-            release_gated_group(self.work, self.process, role='worker')
+            # 放行後不關 stdin：它是 worker 的 lifeline，supervisor 不論如何死亡，kernel 都會關閉寫入端。 / Keep stdin
+            # open after the release: it is the worker's lifeline, whose write end the kernel closes however the
+            # supervisor dies.
+            release_gated_group(self.work, self.process, role='worker', close_stdin=False)
             while self.process.poll() is None:
                 if self.cancelled:
                     self.first_stop = CANCELLED
@@ -429,7 +459,9 @@ Validate the deadline, create and durably register the run, and keep signal hand
     run = _SupervisedRun(root, run_id, prepare_run(root, run_id, operation), max_seconds)
     handlers = {}
     try:
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        # SIGHUP 的預設動作會讓 supervisor 不收尾就死亡（例如終端機關閉）。 / SIGHUP's default action would kill the
+        # supervisor without finalization, for example when its terminal closes.
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             handlers[signum] = signal.signal(signum, lambda number, frame: run.cancelled.append(number))
         yield run
     finally:
