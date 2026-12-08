@@ -1,6 +1,6 @@
 [
   {
-    "test": "tests/test_isolation.py::test_evaluation_deadline_fits_twice_inside_the_worker_deadline",
-    "reason": "Replaced by test_one_evaluation_and_the_reserve_fit_inside_the_worker_deadline and the budget tests: the old check assumed two 45-second evaluations fit the 120-second RoE deadline while ignoring container setup, which is the flaw this PR fixes. Whether a repeat fits is now decided from the remaining budget at run time."
+    "test": "tests/test_ruleset_monitor.py::test_unknown_bypass_exits_zero_with_a_warning",
+    "reason": "Replaced by test_an_unreadable_bypass_list_exits_nonzero_with_an_error: an unreadable bypass list no longer passes with a warning, because that left the no-bypass protection unmonitored; the monitor now reports ERROR and exits 1."
   }
 ]
