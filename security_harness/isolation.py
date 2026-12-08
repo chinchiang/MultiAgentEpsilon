@@ -100,10 +100,14 @@ mounts lists (type, source, destination, writable); tmpfs maps destination to op
             "verified": sorted(checks)}
 
 
-# 一輪評估的橋接期限（正常約 10 秒）；兩輪加上建置仍在 RoE 的 worker 期限內，超過則由外層逾時阻擋。 / Bridge deadline
-# of one evaluation (normally about 10 seconds); two evaluations plus setup still fit the RoE worker deadline, and the
-# outer timeout blocks anything longer.
+# 一輪評估的橋接期限（正常約 10 秒）。有 worker 預算時，期限另以預算扣除保留時間為上限，重跑也只在剩餘預算足夠再跑
+# 同樣長的一輪時才進行；超過預算則由外層逾時阻擋。 / Bridge deadline of one evaluation (normally about 10 seconds).
+# Under a worker budget the deadline is also capped at the budget minus a reserve, and the repeat runs only when the
+# remaining budget covers another attempt as long as the first; anything longer is blocked by the outer timeout.
 EVALUATION_SECONDS = 45
+# 預算中保留給 worker 啟動與容器移除的秒數，讓橋接期限先於外層逾時觸發。 / Seconds of the budget reserved for worker
+# start-up and container removal, so the bridge deadline fires before the outer timeout.
+BUDGET_RESERVE_SECONDS = 10
 CLEANUP_ATTEMPTS = 8
 CLEANUP_INTERVAL = 0.5
 # 連續兩次空清單之間的等待；被終止的 docker CLI 送出的建立請求仍可能在 daemon 端完成。 / The wait between two
@@ -161,24 +165,33 @@ After killing the candidate process, end the sessions it left in the database an
     raise RuntimeError("candidate database sessions did not end")
 
 
-def run_isolated(candidate: Path, variant="fixed", run_id=None) -> dict:
-    """評估一次；只有橋接請求超過期限時，清理後以新的容器與 schema 整輪重跑一次。
+def run_isolated(candidate: Path, variant="fixed", run_id=None, budget=None) -> dict:
+    """評估一次；只有橋接請求超過期限時，清理後以新的容器與 schema 整輪重跑一次。budget 是 worker 外層逾時前可用的秒數：
+    有預算時，橋接期限不超過預算扣除保留時間，且剩餘預算不足以再跑同樣長的一輪時不重跑，直接回報逾時。
 
 Evaluate once. Only when a bridge request runs past its deadline is the whole evaluation repeated once, after
     cleanup, in new containers on a new schema. A single request is never retried: after a timeout the request may
-    still take effect inside the container. Failed cases, other errors and cleanup failures are never retried."""
+    still take effect inside the container. Failed cases, other errors and cleanup failures are never retried.
+    budget is the number of seconds before the worker's outer timeout: under a budget the bridge deadline never passes
+    the budget minus the reserve, and when the remaining budget cannot cover another attempt as long as the first,
+    the deadline is reported instead of repeating."""
+    if budget is not None and (type(budget) not in (int, float) or not budget > BUDGET_RESERVE_SECONDS):
+        raise ValueError("invalid isolation budget")
+    limit = None if budget is None else time.monotonic() + budget - BUDGET_RESERVE_SECONDS
     for attempt in (1, 2):
+        started = time.monotonic()
         try:
-            result = _run_once(candidate, variant, run_id)
+            result = _run_once(candidate, variant, run_id, limit)
         except DeadlineExceeded:
-            if attempt == 2:
+            now = time.monotonic()
+            if attempt == 2 or (limit is not None and limit - now < now - started):
                 raise
             continue
         result["isolation"]["bridge_attempts"] = attempt
         return result
 
 
-def _run_once(candidate: Path, variant, run_id) -> dict:
+def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
     if variant not in ("fixed", "vulnerable"):
         raise ValueError("invalid fixture variant")
     runtime = json.loads((ROOT / ".state/runtime-image.json").read_text())
@@ -296,6 +309,10 @@ def _run_once(candidate: Path, variant, run_id) -> dict:
             # candidate after the settle period and end its database sessions before the final snapshot, so no
             # candidate write can follow the last comparison.
             client.deadline = time.monotonic() + EVALUATION_SECONDS
+            if limit is not None:
+                # 建置已用掉的時間不能讓評估越過外層逾時；期限已過時，第一個請求即回報逾時。 / Time spent on setup
+                # cannot push the evaluation past the outer timeout; a passed limit fails the first request on time.
+                client.deadline = min(client.deadline, limit)
             cases = evaluate(client, db,
                              stop=lambda: stop_candidate(lambda: docker("kill", names[1]), dsn, schema))
             evidence = {**app_isolation,
