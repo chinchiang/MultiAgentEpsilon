@@ -146,6 +146,35 @@ def validate_cases(cases: list[dict], contract: dict) -> None:
         raise ValueError("missing, duplicate or unknown case ID")
 
 
+# isolation.verify_container 在容器啟動前核對的全部控制項。 / Every control isolation.verify_container checks before
+# a container starts.
+ISOLATION_CHECKS = ("cap_drop", "cpus", "devices", "image", "memory", "mounts", "namespaces", "network",
+                    "no_new_privileges", "nofile", "not_started", "pids", "privileged", "readonly_root", "runtime",
+                    "tmpfs", "user")
+# 候選與資料庫容器的執行身分。 / The users the candidate and database containers run as.
+CANDIDATE_USER, DATABASE_USER = "10001:10001", "999:999"
+
+
+def validate_isolation(evidence: dict) -> None:
+    """完成的授權測試必須帶著兩個容器的隔離核對紀錄；任一控制項缺漏或不符即拋出 ValueError。
+
+A completed authorization test must carry the isolation checks of both containers; raise ValueError when any control
+    is missing or differs."""
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("database"), dict):
+        raise ValueError("isolation evidence missing")
+    for container, user in ((evidence, CANDIDATE_USER), (evidence["database"], DATABASE_USER)):
+        verified = container.get("verified")
+        if (container.get("network") != "none" or container.get("readonly_root") is not True
+                or container.get("user") != user or not isinstance(verified, list)
+                or any(not isinstance(check, str) for check in verified)
+                or sorted(verified) != list(ISOLATION_CHECKS)):
+            raise ValueError("container isolation not verified")
+    if (any(not isinstance(evidence.get(key), str) or not re.fullmatch("[0-9a-f]{64}", evidence[key])
+            for key in ("candidate_lock_sha256", "runtime_lock_sha256"))
+            or type(evidence.get("bridge_attempts")) is not int or evidence["bridge_attempts"] not in (1, 2)):
+        raise ValueError("isolation evidence incomplete")
+
+
 def decide(records: list[dict], policy: dict, subject: str, policy_digest: str,
            now: datetime | None = None, *, run_id: str) -> dict:
     now = now or datetime.now(timezone.utc)
@@ -216,6 +245,7 @@ def decide(records: list[dict], policy: dict, subject: str, policy_digest: str,
                 if (record["coverage_count"] != len(record["cases"]) or
                         record["findings"] != sum(not c["passed"] for c in record["cases"])):
                     raise ValueError("case summary mismatch")
+                validate_isolation(record.get("isolation"))
         except (KeyError, ValueError, TypeError, AttributeError):
             reasons.append(f"{gate}: invalid, missing, stale or mismatched evidence")
             continue

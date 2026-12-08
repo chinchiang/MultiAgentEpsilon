@@ -138,6 +138,22 @@ def test_verified_container_records_every_checked_control():
                                          "namespaces", "devices", "runtime", "mounts", "tmpfs"}
 
 
+
+def test_isolation_the_worker_records_satisfies_the_gate_contract():
+    # 判定與 publisher 依 ISOLATION_CHECKS 驗證 AUTH 證據；verify_container 多核對或少核對一項都會讓真實執行一律 BLOCK。 /
+    # The decision and the publisher check AUTH evidence against ISOLATION_CHECKS; a control verify_container adds or
+    # drops would make every real run BLOCK.
+    from security_harness.isolation import verify_container
+    from security_harness.results import validate_isolation
+    database = inspected()
+    database["Config"]["User"] = "999:999"
+    evidence = {**verify_container(inspected(), user="10001:10001", image_id="sha256:" + "a" * 64,
+                                   mounts=EXPECTED_MOUNTS, tmpfs={"/tmp": "rw,size=16m"}),
+                "database": verify_container(database, user="999:999", image_ref="ref", mounts=EXPECTED_MOUNTS,
+                                             tmpfs={"/tmp": "rw,size=16m"}),
+                "candidate_lock_sha256": "b" * 64, "runtime_lock_sha256": "b" * 64, "bridge_attempts": 2}
+    validate_isolation(evidence)
+
 @pytest.mark.parametrize("override,field", [
     ({"NetworkMode": "bridge"}, "network"), ({"ReadonlyRootfs": False}, "readonly_root"),
     ({"Privileged": True}, "privileged"), ({"CapDrop": []}, "cap_drop"), ({"CapAdd": ["NET_RAW"]}, "cap_drop"),
