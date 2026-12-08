@@ -328,6 +328,9 @@ async def run_worker(root, run_id, plan_digest, mode=None):
     current_task, loop = asyncio.current_task(), asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, current_task.cancel)
+    # supervisor 死亡（含 SIGKILL）時同樣取消：進行中的呼叫被終止，之後也不再發付費呼叫。 / A dead supervisor, even
+    # one killed with SIGKILL, cancels the same way: the call in flight is stopped and no paid call follows.
+    watching = supervision.watch_lifeline(loop, current_task.cancel)
     current_check = None
 
     def save():
@@ -431,6 +434,8 @@ async def run_worker(root, run_id, plan_digest, mode=None):
     finally:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
+        if watching:
+            loop.remove_reader(0)
         report['status'] = 'AWAITING_CLEANUP'
         report.setdefault('pending_status', 'INCOMPLETE')
         save()

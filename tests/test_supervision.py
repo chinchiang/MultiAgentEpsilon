@@ -168,6 +168,9 @@ SLEEP = [sys.executable, '-c', 'import time; time.sleep(30)']
 # worker 對 supervisor 送 SIGTERM 後持續執行，直到被停止。 / The worker sends SIGTERM to its supervisor, then keeps
 # running until it is stopped.
 CANCEL = [sys.executable, '-c', 'import os,signal,time; os.kill(os.getppid(), signal.SIGTERM); time.sleep(30)']
+# 終端機關閉時 supervisor 收到 SIGHUP；預設動作會讓它不收尾就死亡。 / A closed terminal sends the supervisor SIGHUP,
+# whose default action would kill it without finalization.
+HANGUP = [sys.executable, '-c', 'import os,signal,time; os.kill(os.getppid(), signal.SIGHUP); time.sleep(30)']
 
 
 @pytest.mark.parametrize('command,max_seconds,release,expected', [
@@ -176,12 +179,14 @@ CANCEL = [sys.executable, '-c', 'import os,signal,time; os.kill(os.getppid(), si
     ([EXIT[0], EXIT[1], EXIT[2].format(2)], 10, None, ('EXITED', None, 2)),
     (SLEEP, 0.5, None, ('TIMEOUT', 'TIMEOUT', -15)),
     (CANCEL, 10, None, ('CANCELLED', 'CANCELLED', -15)),
+    (HANGUP, 10, None, ('CANCELLED', 'CANCELLED', -15)),
     # 已有的停止原因不被收尾期間的訊號改寫。 / A signal during finalization never rewrites an existing stop reason.
     (SLEEP, 0.5, signal_supervisor, ('TIMEOUT', 'TIMEOUT', -15)),
     # worker 自行結束後才收到訊號，成功也不可發布。 / A signal after the worker exited on its own still keeps success
     # unpublished.
     ([EXIT[0], EXIT[1], EXIT[2].format(0)], 10, signal_supervisor, ('CANCELLED', 'CANCELLED', 0)),
-], ids=['exit-0', 'exit-1', 'exit-2', 'timeout', 'cancelled', 'timeout-then-signal', 'exit-then-signal'])
+], ids=['exit-0', 'exit-1', 'exit-2', 'timeout', 'cancelled', 'hangup', 'timeout-then-signal',
+       'exit-then-signal'])
 def test_supervision_outcome_follows_the_first_stop_reason(tmp_path, command, max_seconds, release, expected):
     role = FakeRole(release)
     run_id, final = supervised(tmp_path, role, command, max_seconds)
