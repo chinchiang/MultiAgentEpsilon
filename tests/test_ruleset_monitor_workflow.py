@@ -30,7 +30,7 @@ def test_the_monitor_tests_use_the_checked_in_ruleset_template():
 def test_the_monitor_workflow_only_runs_on_a_schedule_or_by_hand_with_read_only_access():
     triggers = re.search(r'^on:\n((?:  .*\n|\n)+)', WORKFLOW, re.M).group(1)
     assert re.findall(r'^  (\w+):', triggers, re.M) == ['schedule', 'workflow_dispatch']
-    assert 'pull_request' not in WORKFLOW and 'secrets.' not in WORKFLOW
+    assert 'pull_request' not in WORKFLOW
     assert re.search(r'^permissions:\n  contents: read\n\n', WORKFLOW, re.M)
     # 只有示警 job 能寫 issue；比對規則集的 job 維持唯讀。 / Only the alert job may write issues; the job that
     # compares the ruleset stays read-only.
@@ -39,6 +39,17 @@ def test_the_monitor_workflow_only_runs_on_a_schedule_or_by_hand_with_read_only_
     assert re.findall(r'^\s+(\w+): write$', WORKFLOW, re.M) == ['issues']
     assert re.search(r'^    permissions:\n      issues: write\n', notify, re.M)
 
+
+
+def test_the_monitor_reads_the_ruleset_with_the_dedicated_token_and_never_the_built_in_one():
+    # 內建權杖讀不到 bypass 名單；退回它等於讓這一項沒有監看。專用權杖只交給比對規則集的步驟，寫 issue 的 job 拿不到。 /
+    # The built-in token cannot read the bypass list, so falling back to it leaves that protection unmonitored. The
+    # dedicated token reaches only the step that compares the ruleset, never the job that writes issues.
+    monitor, notify = job('monitor'), job('notify')
+    assert re.findall(r'secrets\.(\w+)', WORKFLOW) == ['RULESET_READ_TOKEN']
+    assert re.search(r'^          GH_TOKEN: \$\{\{ secrets\.RULESET_READ_TOKEN \}\}$', monitor, re.M)
+    assert 'github.token' not in monitor and '||' not in monitor
+    assert 'secrets.' not in notify
 
 def test_the_monitor_workflow_pins_actions_and_never_reports_under_a_trusted_job_name():
     uses = re.findall(r'uses: (\S+)', WORKFLOW)

@@ -34,9 +34,11 @@ jobs:
           python-version: '3.12'
       - name: Compare the live ruleset with the audit requirements
         env:
-          # 內建唯讀權杖；讀不到 bypass 名單時該項列為 unknown。 / The built-in read-only token; a bypass list it
-          # cannot read is reported as unknown.
-          GH_TOKEN: ${{ github.token }}
+          # 內建權杖讀不到 bypass 名單，所以改用只具規則集管理讀取權限（Administration: read）的專用權杖；secret 未設定
+          # 或權限不足時監看失敗，不退回內建權杖。 / The built-in token cannot read the bypass list, so this uses a
+          # dedicated token with ruleset administration read access only; a missing secret or too little access fails
+          # the monitor rather than falling back to the built-in token.
+          GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
         run: python -I scripts/monitor_ruleset.py --output artifacts/ruleset-monitor.json
       - name: Retain the monitor evidence
         if: always()
