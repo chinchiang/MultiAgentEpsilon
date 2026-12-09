@@ -16,6 +16,28 @@ from fixture_app.app import database_url, seed, cleanup
 from security_harness.results import write_json
 
 
+def body(response):
+    try:
+        data = response.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def smoke_checks(schema, health, logins, own, denied):
+    """由實際觀察到的回應推導每項 smoke 證據，不寫死任何一項。
+
+    Derive every smoke check from the responses actually observed; none is hard-coded."""
+    state = body(health)
+    return {"database_health": health.status_code == 200 and state.get("fixture_id") == schema
+            and state.get("ready") is True,
+            "real_http_login": bool(logins) and all(
+                r.status_code == 200 and isinstance(body(r).get("access_token"), str) and body(r)["access_token"]
+                for r in logins),
+            "owner_read": own.status_code == 200 and body(own).get("value") == "alice-private",
+            "same_role_other_owner_denied": denied.status_code == 404 and "alice-private" not in denied.text}
+
+
 def main(argv=None):
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
     dsn = database_url()
@@ -36,16 +58,13 @@ def main(argv=None):
                 time.sleep(0.25)
             else:
                 raise RuntimeError("HTTP readiness deadline exceeded")
-            tokens = {}
-            for name in ("alice", "bob"):
-                response = client.post("/login", json={"username": name, "password": passwords[name]})
-                response.raise_for_status()
-                tokens[name] = {"Authorization": "Bearer " + response.json()["access_token"]}
+            logins = {name: client.post("/login", json={"username": name, "password": passwords[name]})
+                      for name in ("alice", "bob")}
+            tokens = {name: {"Authorization": "Bearer " + str(body(r).get("access_token", ""))}
+                      for name, r in logins.items()}
             own = client.get("/items/1", headers=tokens["alice"])
             denied = client.get("/items/1", headers=tokens["bob"])
-            checks = {"database_health": True, "real_http_login": True,
-                      "owner_read": own.status_code == 200 and own.json().get("value") == "alice-private",
-                      "same_role_other_owner_denied": denied.status_code == 404 and "alice-private" not in denied.text}
+            checks = smoke_checks(schema, health, list(logins.values()), own, denied)
             write_json(ROOT / "artifacts/http-smoke.json", {"checks": checks, "transport": "real loopback HTTP"})
             if not all(checks.values()):
                 raise RuntimeError("HTTP authorization smoke failed")

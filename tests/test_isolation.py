@@ -195,9 +195,18 @@ def test_started_container_is_refused():
 def test_evaluation_creates_containers_without_starting_them():
     from security_harness.isolation import run_flags
     assert run_flags("n", "a" * 32, "create")[:2] == ["create", "--pull=never"]
-    assert run_flags("n", "a" * 32)[:2] == ["run", "--detach"]
+    assert run_flags("n", "a" * 32, "run")[:2] == ["run", "--detach"]
     with pytest.raises(ValueError, match="^invalid docker verb$"):
         run_flags("n", "a" * 32, "exec")
+
+
+def test_container_flags_require_an_explicit_docker_verb():
+    """呼叫端必須明示 create 或 run：預設成 run 會讓新呼叫端跳過「先核對再啟動」。
+
+    Callers must name create or run: a run default would let a new caller skip verify-before-start."""
+    from security_harness.isolation import run_flags
+    with pytest.raises(TypeError):
+        run_flags("n", "a" * 32)
 
 
 @pytest.mark.parametrize("kwargs,field", [

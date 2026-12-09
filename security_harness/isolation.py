@@ -38,7 +38,7 @@ PIDS_LIMIT = 128
 NOFILE_LIMIT = 4096
 
 
-def run_flags(name, run_id, verb="run"):
+def run_flags(name, run_id, verb):
     # 不從網路拉映像；本機缺映像時失敗而非在評估期間下載。 / Never pull: a missing local image fails instead of downloading mid-evaluation.
     # 評估用 create：先核對實際組態再 start，候選程式在核對前不會執行。 / Evaluation uses create, so candidate code
     # cannot run before the applied configuration is verified.
