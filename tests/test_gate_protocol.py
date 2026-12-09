@@ -190,3 +190,24 @@ def test_gated_subprocess_terminates_the_whole_group_and_reraises_on_timeout(tmp
         supervision.run_gated_subprocess(['tool'], 7, root=tmp_path)
     assert terminated == [PID]
     assert popen.instances[0].events == [('communicate', 7), ('kill',), ('communicate', 5)]
+
+
+def test_gated_subprocess_keeps_the_original_failure_when_group_cleanup_also_fails(tmp_path, monkeypatch, popen):
+    """程序群組清理失敗時，仍拋出原本的例外並把清理失敗附註其上，子程序照常 kill 與回收。
+
+    A group cleanup failure never replaces the original exception; it is noted on it and the child is still killed and reaped."""
+    registrations(monkeypatch)
+
+    def cleanup_fails(pid):
+        raise TimeoutError('process group cleanup incomplete')
+    monkeypatch.setattr(supervision, 'terminate_group', cleanup_fails)
+    original = popen.__init__
+
+    def failing(self, command, **options):
+        original(self, command, **options)
+        self.failure = subprocess.TimeoutExpired(command, 7)
+    monkeypatch.setattr(popen, '__init__', failing)
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
+        supervision.run_gated_subprocess(['tool'], 7, root=tmp_path)
+    assert any('process group cleanup incomplete' in note for note in getattr(raised.value, '__notes__', ()))
+    assert popen.instances[0].events == [('communicate', 7), ('kill',), ('communicate', 5)]

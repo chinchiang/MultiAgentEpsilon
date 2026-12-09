@@ -289,6 +289,7 @@ MultiAgentEpsilon/
 │   ├── test_security_boundaries.py
 │   ├── test_security_close.py
 │   ├── test_security_properties.py
+│   ├── test_smoke_http.py
 │   ├── test_supervision.py
 │   ├── test_trust_scope.py
 │   ├── test_trusted_changes.py

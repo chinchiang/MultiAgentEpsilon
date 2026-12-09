@@ -57,6 +57,18 @@ def test_unknown_and_registry_failure_do_not_pass(tmp_path):
     assert len(verify(path, POLICY, fetch=lambda *args: META, now=NOW)) == 1
 
 
+def test_a_lock_that_is_a_symlink_is_refused_without_reading_its_target(tmp_path):
+    """候選的 lock 若是 symlink 就拒絕，不跟隨到目標（即使目標是合法 lock）。
+
+    A candidate lock that is a symlink is refused without following it, even when the target is a valid lock."""
+    target = tmp_path / "elsewhere.lock"
+    target.write_text("example==1.0 --hash=sha256:" + HASH)
+    path = tmp_path / "requirements.lock"
+    path.symlink_to(target)
+    with pytest.raises(PreflightError, match='^lock must be a regular file$'):
+        parse_lock(path)
+
+
 def test_duplicate_packages_rejected(tmp_path):
     path = tmp_path / "requirements.lock"
     path.write_text(("example==1.0 --hash=sha256:" + HASH + "\n") * 2)

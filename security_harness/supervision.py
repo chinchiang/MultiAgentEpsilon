@@ -274,12 +274,15 @@ Start a gated subprocess in its own session, durably registering its process gro
     try:
         release_gated_group(work, process, role=role, close_stdin=False)
         stdout, stderr = process.communicate(timeout=timeout)
-    except BaseException:
+    except BaseException as error:
         # 不預先關閉 stdin：communicate() 會自行 flush 並關閉，先關會拋 ValueError 蓋掉原例外並洩漏 stdout／stderr
         # 管線。 / Do not close stdin first: communicate() flushes and closes it itself, and closing it earlier raises
         # ValueError that masks the original exception and leaks the stdout/stderr pipes.
         try:
             terminate_group(process.pid)
+        except Exception as cleanup:
+            # 清理失敗附註在原例外上，不取代它。 / A cleanup failure is noted on the original exception, never replacing it.
+            error.add_note(f'process group cleanup failed: {cleanup!r}')
         finally:
             process.kill()
             try:
