@@ -8,7 +8,9 @@ No dependency or build backend is imported/executed by this module.
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +27,16 @@ def canonical(name: str) -> str:
 
 def parse_lock(path: Path) -> list[dict]:
     records = []
-    content = path.read_text().replace("\\\n", " ")
+    # 不跟隨 symlink，也只讀一般檔案：候選不可藉 lock 讓評估器讀取主機上的其他檔案。 / Never follow a symlink and read
+    # only a regular file, so a candidate cannot point the evaluator's lock read at another host file.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise PreflightError("lock must be a regular file") from error
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise PreflightError("lock must be a regular file")
+        content = handle.read().replace("\\\n", " ")
     for line in content.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):

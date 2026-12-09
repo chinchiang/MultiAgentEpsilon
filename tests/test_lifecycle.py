@@ -67,7 +67,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from security_harness.isolation import docker,run_flags
 name='epsilon-isolated-'+sys.argv[2].replace('-','')[:16]+'-app'
-docker(*run_flags(name,sys.argv[2]),'--user','10001:10001','--entrypoint','python',sys.argv[3],'-c','import time; time.sleep(60)')
+docker(*run_flags(name,sys.argv[2],'run'),'--user','10001:10001','--entrypoint','python',sys.argv[3],'-c','import time; time.sleep(60)')
 Path(tempfile.gettempdir(),'owned.tmp').write_text('synthetic')
 Path('ready').write_text(name)
 time.sleep(60)
