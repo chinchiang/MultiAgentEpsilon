@@ -372,7 +372,7 @@ Solid arrows represent implemented execution/data paths; dashed arrows indicate 
 
 | Path | Current role and boundary |
 |---|---|
-| Deterministic | G1 provenance/OSV, G2 secrets, 48 synthetic AUTH cases, policy ALLOW/BLOCK; required failures block |
+| Deterministic | G1 provenance/OSV, G2 secrets, 62 synthetic AUTH cases, policy ALLOW/BLOCK; required failures block |
 | Model review | Fixed snippets, strict outputs/reference scoring/disagreement; historical Gemini/Claude B09–B12 pairing; on-prem GLM (IEC gateway) small live blind review done, LM Studio (Nemotron, Qwen) authorized with live acceptance pending, DeepSeek disabled in the RoE after unstable evidence quoting; advisory only |
 | CI/signing | Base evaluator reads head candidate; separate runner signs ZIP digest; no candidate tools/policy/tests imported on trusted host |
 | Merge protection | Exact-head independent approval and required source verification; active ruleset 24512048/no bypass, shared Actions App 15368 |
