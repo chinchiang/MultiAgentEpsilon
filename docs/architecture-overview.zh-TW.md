@@ -16,7 +16,7 @@
 
 | 路徑 | 目前作用 | 狀態與邊界 |
 |---|---|---|
-| 確定性測試 | G1 套件來源／OSV 漏洞驗證、G2 機密掃描、62 個 AUTH 授權案例，再由政策判定 ALLOW／BLOCK | 已實作；AUTH 僅評估合成 FastAPI fixture，必要 gate 故障即阻擋 |
+| 確定性測試 | G1 套件來源／OSV 漏洞驗證、映像 pin／弱點掃描、G2 機密掃描、62 個 AUTH 授權案例，再由政策判定 ALLOW／BLOCK | 已實作；AUTH 僅評估合成 FastAPI fixture，必要 gate 故障即阻擋 |
 | 多模型盲審 | 固定合成程式送給選定模型，驗證回答、對照本機標準答案並比較分歧 | Gemini／Claude Sonnet 已完成 B09～B12 真實配對；地端 GLM（公司 LLM 閘道）已完成小樣本真實盲審，LM Studio（Nemotron、Qwen）已授權、真實驗收待完成；DeepSeek 實測引用證據不穩定，已自 RoE 停用；模型結果僅供參考 |
 | CI 與證據簽署 | base evaluator 評估 head candidate，獨立 runner 簽署證據 ZIP 摘要 | 已運作；不把候選 checkout 的工具、政策或測試匯入受信任 host |
 | 遠端合併保護 | 最新 head 獨立核准、正式必要檢查與來源驗證 | `main` 規則集 24512048 啟用、無 bypass；必要來源仍為共用 Actions App 15368 |
@@ -31,7 +31,7 @@
 [Mermaid 原始檔](diagrams/security-flow.mmd) · [開啟 SVG](diagrams/security-flow.svg)
 
 1. `scripts/run_security.py` 先建立 run ID 與初始證據，並決定計畫（候選路徑、版本、限額、RoE 與政策雜湊、評估者摘要），再由 supervisor 登記擁有者及程序群組；持久化握手完成後才允許 worker 執行，計畫摘要經命令列交給 worker。
-2. worker 先核對報告中的計畫與命令列摘要，再核對評估者摘要；RoE 與政策各只讀一次，雜湊須與計畫相符。之後讀取工具設定，核對候選輸入及清冊摘要。G1 查核候選 lock 的套件資料、產生鎖定檔 SBOM 並向 OSV 查詢每個固定版本，G2 使用真實 Gitleaks 掃描工作樹、候選 HEAD 可達內容、提交／標籤中繼資料及限額封存展開。
+2. worker 先核對報告中的計畫與命令列摘要，再核對評估者摘要；RoE 與政策各只讀一次，雜湊須與計畫相符。之後讀取工具設定，核對候選輸入及清冊摘要。G1 查核候選 lock 的套件資料、產生鎖定檔 SBOM 並向 OSV 查詢每個固定版本，另核對 tools.lock 的映像 pin、產生映像 SBOM 並以掃描器報告驗證每個映像；掃描器缺席或報告不完整時 G1 即阻擋。G2 使用真實 Gitleaks 掃描工作樹、候選 HEAD 可達內容、提交／標籤中繼資料及限額封存展開。
 3. G1／G2 完成且零 findings 才執行 AUTH。隔離 runtime 核對映像、可信啟動器與候選 lock，僅將受限的 `fixture_app/*.py` 來源送入 app 容器。
 4. 可信 oracle 在容器外透過 Docker exec 啟動容器內 HTTP bridge，並獨立查詢 PostgreSQL，先核對兩個容器實際套用的隔離設定，再啟動容器並核對 62 個授權案例（含契約外探測）的完整回應、資料庫副作用與延遲變動；最終比對前先終止候選容器。真實候選以正式呼叫方式啟動（不帶 `variant`），只有內建缺陷自我測試才注入 `variant`，候選無法把漏洞藏在 `variant` 分支後面。
 5. worker 的結果先保持 `AWAITING_CLEANUP`；supervisor 不跟隨符號連結、限大小讀回報告，並依計畫的政策自行重算判定，重算不是 ALLOW 就不發布 worker 的 ALLOW；supervisor 確認所屬程序群組、容器及暫存目錄已清理，才發布最終結果。收尾全程持有清理鎖、訊號處理器仍有效：先寫判定為 BLOCK 的檢查點並更新最新指標，再刪除執行清冊；任何一步失敗都保留清冊，交給 janitor 回收。設定錯誤、計畫不符、缺 gate、過期證據、摘要不一致或清理失敗均 BLOCK；supervisor 收尾時也核對報告中的計畫欄位，不採用 worker 改過的值。
@@ -218,6 +218,7 @@ MultiAgentEpsilon/
 │   ├── github_readonly.py
 │   ├── github_trust.py
 │   ├── guard_evidence.py
+│   ├── image_scan.py
 │   ├── inputs.py
 │   ├── isolation.py
 │   ├── janitor.py
@@ -239,6 +240,7 @@ MultiAgentEpsilon/
 │   ├── conftest.py
 │   ├── dependency_evidence.py
 │   ├── fake_github.py
+│   ├── image_evidence.py
 │   ├── isolation_evidence.py
 │   ├── model_evidence.py
 │   ├── model_support.py
@@ -257,6 +259,7 @@ MultiAgentEpsilon/
 │   ├── test_gitleaks.py
 │   ├── test_governance_consistency.py
 │   ├── test_guard_evidence.py
+│   ├── test_image_scan.py
 │   ├── test_import_boundaries.py
 │   ├── test_inputs.py
 │   ├── test_isolation.py
@@ -352,7 +355,7 @@ mmdc --configFile docs/diagrams/mermaid-config.json \
 
 ## 範圍與後續
 
-目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系及安裝映像的 SBOM／SCA／CVE 與較大模型樣本。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
+目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系、映像層級內容盤點與 KEV／EPSS，以及較大模型樣本。映像 digest pin 清冊、CycloneDX SBOM 與 Trivy 掃描器報告契約已納入 G1（Trivy 0.77.0 pin 已完成）；真機驗收仍待有 Docker 的機器執行。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
 
 main 已包含評估、簽章與獨立突變測試共同成功的最終必要關卡；儲存庫已恢復公開並完成正式簽章驗收。先前私人儲存庫的簽章平台限制及修正歷史見[擴充紀錄](security-expansion-20261008.zh-TW.md)。
 
@@ -386,7 +389,7 @@ run_security.py and model_review.py are independent. Deterministic evaluation ne
 
 [Mermaid](diagrams/security-flow.mmd) · [SVG](diagrams/security-flow.svg)
 
-The entry point creates run ID/initial evidence and the plan (candidate path, variant, limits, RoE and policy digests, evaluator digest). Supervisor registers owner/groups durably before handshake releases the worker, and passes the plan digest on the command line. The worker checks the report's plan against that digest, then the evaluator digest, and reads the RoE and policy once each, accepting them only if their digests match the plan. Trusted RoE/policy/tools define input inventory and digests. G1 verifies lock provenance/builds declared-lock SBOM/queries each OSV version; G2 runs real Gitleaks over worktree, candidate HEAD-reachable content, commit/tag metadata, and bounded archives. Only complete clean G1/G2 permit AUTH. Runtime verifies image/launcher/lock before copying limited fixture_app Python into isolation.
+The entry point creates run ID/initial evidence and the plan (candidate path, variant, limits, RoE and policy digests, evaluator digest). Supervisor registers owner/groups durably before handshake releases the worker, and passes the plan digest on the command line. The worker checks the report's plan against that digest, then the evaluator digest, and reads the RoE and policy once each, accepting them only if their digests match the plan. Trusted RoE/policy/tools define input inventory and digests. G1 verifies lock provenance/builds declared-lock SBOM/queries each OSV version, and checks the tools.lock image pins/builds image SBOM/validates each image against its scanner report; a missing scanner or an incomplete report blocks G1. G2 runs real Gitleaks over worktree, candidate HEAD-reachable content, commit/tag metadata, and bounded archives. Only complete clean G1/G2 permit AUTH. Runtime verifies image/launcher/lock before copying limited fixture_app Python into isolation.
 
 Host oracle drives an in-container Docker-exec HTTP bridge and independently checks PostgreSQL for all 62 complete response/state contracts. A real candidate starts exactly as in production, without `variant`; only the seeded-defect self-test injects one, so a candidate cannot hide a defect behind it. Worker stays AWAITING_CLEANUP until the supervisor verifies owned groups/containers/temp directories gone. The supervisor reads the report back without following symlinks and within a size limit, and recomputes the decision under the planned policy; a worker ALLOW it cannot reproduce is not published. Finalization holds the cleanup lock with the signal handlers still installed: it first writes a BLOCK checkpoint and moves the latest pointer, then removes the run inventory; if any step fails the inventory stays for the janitor. Configuration errors, plan mismatches, missing gates, stale/mismatched evidence, and cleanup failures block. At finish the supervisor checks the report's plan fields again and never adopts values the worker changed.
 
@@ -432,4 +435,4 @@ Repeat for the other three diagrams. Regenerate the tracked tree after file addi
 
 ## Scope and remaining work
 
-This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems/installed-image SBOM-SCA or large model sampling. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).
+This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems, image layer-content inventory or KEV/EPSS, or large model sampling. Declared image digest-pin inventory, CycloneDX SBOM and the Trivy scanner-report contract are in G1 (Trivy 0.77.0 pinned); live acceptance still needs a docker-capable machine. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).

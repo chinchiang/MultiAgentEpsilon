@@ -5,6 +5,7 @@ import io
 import json
 import os
 import stat
+import tempfile
 import urllib.error
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -17,6 +18,7 @@ from security_harness.github_trust import HeadPush, parse_time as publisher_time
 from security_harness.results import result, subject_digest
 from security_harness.github_readonly import GitHubReader
 from tests.dependency_evidence import clean_evidence
+from tests.image_evidence import clean_image_evidence
 from tests.isolation_evidence import clean_isolation
 from tests.fake_github import FakeGitHub
 
@@ -79,6 +81,8 @@ def bundle():
                       cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]],
                       isolation=clean_isolation())]
     records[0]["packages"], records[0]["sca"] = clean_evidence(23, now)
+    with tempfile.TemporaryDirectory() as directory:
+        records[0]["image_pins"], records[0]["images"] = clean_image_evidence(directory, now=now)
     for record in records:
         record["created_at"] = now.isoformat()
     report = {"schema_version": 3, "operation": "security", "variant": "fixed", "run_id": run_id,

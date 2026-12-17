@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from scripts import bootstrap, preflight, run_security
-from security_harness import isolation
+from security_harness import image_scan as image_module, isolation
 from security_harness.audit import AuditRun
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +33,8 @@ def test_orchestrator_blocks_incomplete_worker_output(tmp_path, monkeypatch, cas
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(run_security, "image_scan",
+                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 0, json.dumps({"cases": cases, "isolation": {}}), "")):
         assert run_security.main(audit) == 1
@@ -50,6 +52,8 @@ def test_isolation_worker_receives_the_outer_timeout_as_its_budget(tmp_path, mon
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(run_security, "image_scan",
+                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     max_seconds = json.loads((ROOT / "security/roe.json").read_text())["max_seconds"]
     with patch.object(run_security, "run_isolation_worker",
@@ -127,6 +131,8 @@ def test_timeout_cleans_owned_isolation_and_records_timeout(tmp_path, monkeypatc
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(run_security, "image_scan",
+                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     cleaned = []
     monkeypatch.setattr(isolation, "cleanup_run", cleaned.append)
     with patch.object(run_security, "run_isolation_worker", side_effect=subprocess.TimeoutExpired("worker", 120)):
@@ -167,6 +173,45 @@ def test_bootstrap_partial_query_keeps_error_and_findings_without_installing(tmp
     assert not (tmp_path / '.venv').exists()
 
 
+def test_bootstrap_refuses_installation_with_an_unpinned_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, 'ROOT', fixture_root(tmp_path))
+    monkeypatch.setattr(bootstrap, 'verify', lambda *a: [{'name': 'example', 'version': '1.0'}])
+    data = json.loads((tmp_path / 'security/tools.lock.json').read_text())
+    data['postgres']['image'] = 'postgres:17.7'
+    (tmp_path / 'security/tools.lock.json').write_text(json.dumps(data))
+    assert bootstrap.main([]) == 1
+    data = report(tmp_path)
+    assert data['decision'] == 'BLOCK' and data['stage'] == 'G1'
+    assert data['errors'][0]['error_type'] == 'ImageScanError'
+    assert not (tmp_path / '.venv').exists()
+
+
+def test_g1_image_scan_runs_the_pinned_scanner_binary(tmp_path, monkeypatch):
+    # 以假掃描器走完整 G1 接線：pin、掃描與 SBOM 都用真實程式，只替換執行檔。 / A fake scanner drives the full
+    # G1 wiring: pins, scan and SBOM all run the real code, with only the executable replaced.
+    root = fixture_root(tmp_path)
+    tools = root / ".tools"
+    tools.mkdir()
+    script = tools / "trivy"
+    script.write_text("#!/bin/sh\necho '{\"Results\": []}'\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(run_security, "ROOT", root)
+    audit = AuditRun(root, "security")
+    run_security.plan(audit, root, "fixed")
+    monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
+    monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
+    monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
+    failure = json.dumps({"error_type": "IsolationMismatch", "failed_checks": ["mounts"]})
+    with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 1, failure, "")):
+        assert run_security.main(audit) == 1
+    data = report(root)
+    gate = next(r for r in data["records"] if r["gate"] == "G1")
+    assert gate["execution"] == "COMPLETED" and gate["images"]["status"] == "COMPLETE"
+    assert gate["images"]["image_count"] == 2
+    assert (root / "artifacts" / data["run_id"] / "sbom-images.cdx.json").is_file()
+
+
 def test_ci_provenance_is_built_once_for_writer_and_self_check():
     from scripts import check_publishable_evidence, write_ci_provenance
     root = Path(__file__).resolve().parents[1]
@@ -202,6 +247,8 @@ def test_failed_authorization_worker_records_its_error_type_and_failed_checks(tm
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(run_security, "image_scan",
+                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     failure = json.dumps({"error_type": "IsolationMismatch", "failed_checks": ["mounts"]})
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 1, failure, "")):
@@ -404,6 +451,8 @@ def test_bridge_deadline_in_the_authorization_worker_is_recorded_as_a_timeout(tm
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
+    monkeypatch.setattr(run_security, "image_scan",
+                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     failure = json.dumps({"error_type": "DeadlineExceeded", "failed_checks": []})
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 1, failure, "")):
