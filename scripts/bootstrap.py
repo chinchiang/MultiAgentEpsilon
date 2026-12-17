@@ -23,12 +23,17 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from security_harness.preflight import verify
 from security_harness.dependencies import DependencyError, scan as dependency_scan
+from security_harness.image_scan import pinned_images as image_pins
 from security_harness.audit import AuditRun
 from security_harness.results import digest_file, subject_digest, validate_policy, write_json
 
 
 # 掃描器壓縮檔與執行檔的大小上限。 / Size limit for the scanner archive and its executable.
 SCANNER_LIMIT = 32 * 1024 * 1024
+# 映像掃描器壓縮檔與執行檔的大小上限（執行檔約 177MB）。 / Size limits for the image scanner archive and its
+# executable (about 177MB).
+TRIVY_ARCHIVE_LIMIT = 64 * 1024 * 1024
+TRIVY_MEMBER_LIMIT = 256 * 1024 * 1024
 # 每個來源的嘗試次數與指數退避基準秒數。 / Attempts per source and the exponential backoff base in seconds.
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_BACKOFF = 2.0
@@ -121,6 +126,78 @@ Fetch and verify the scanner from its sources in order. Network errors are retri
     raise ScannerUnavailable("; ".join(unavailable))
 
 
+def download_trivy(url):
+    """分段讀取映像掃描器壓縮檔並限制大小。 / Read the image scanner archive in chunks within the size limit."""
+    body = bytearray()
+    with urllib.request.urlopen(url, timeout=60) as response:
+        while chunk := response.read(1024 * 1024):
+            body += chunk
+            if len(body) > TRIVY_ARCHIVE_LIMIT:
+                raise ScannerIntegrity(f"Trivy archive exceeds size limit: {url}")
+    return bytes(body)
+
+
+def extract_trivy(body, url):
+    """取出壓縮檔內的 trivy；只接受一般檔案。 / Take trivy out of the archive, accepting only a regular file."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            member = archive.getmember("trivy")
+            if not member.isfile() or member.size > TRIVY_MEMBER_LIMIT:
+                raise ScannerIntegrity(f"Trivy archive member is not a regular file: {url}")
+            return archive.extractfile(member).read()
+    except (tarfile.TarError, KeyError, EOFError, OSError) as exc:
+        raise ScannerIntegrity(f"unreadable Trivy archive: {url}") from exc
+
+
+def fetch_trivy(scanner):
+    """依序從來源取得並驗證映像掃描器；重試與換源規則與 Gitleaks 相同。
+
+Fetch and verify the image scanner from its sources in order, with the same
+    retry and source rules as Gitleaks."""
+    unavailable, integrity = [], []
+    for url in scanner_sources(scanner):
+        for attempt in range(DOWNLOAD_ATTEMPTS):
+            try:
+                body = download_trivy(url)
+            except ScannerIntegrity as exc:
+                integrity.append(str(exc))
+                break
+            except Exception as exc:
+                if transient(exc) and attempt + 1 < DOWNLOAD_ATTEMPTS:
+                    time.sleep(DOWNLOAD_BACKOFF * 2 ** attempt)
+                    continue
+                unavailable.append(f"{url}: {type(exc).__name__}")
+                break
+            if hashlib.sha256(body).hexdigest() != scanner["archive_sha256"]:
+                integrity.append(f"Trivy release checksum mismatch: {url}")
+                break
+            try:
+                data = extract_trivy(body, url)
+            except ScannerIntegrity as exc:
+                integrity.append(str(exc))
+                break
+            if hashlib.sha256(data).hexdigest() != scanner["binary_sha256"]:
+                integrity.append(f"Trivy executable checksum mismatch: {url}")
+                break
+            return data
+    if integrity:
+        raise ScannerIntegrity("; ".join(integrity + unavailable))
+    raise ScannerUnavailable("; ".join(unavailable))
+
+
+def check_trivy_version(binary, version):
+    """執行固定掃描器並核對版本字串；輸出不符即拒絕。
+
+Execute the pinned scanner and check its version string; refuse on mismatch."""
+    try:
+        completed = subprocess.run([str(binary), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ScannerIntegrity("Trivy scanner unavailable") from exc
+    if completed.returncode != 0 or completed.stdout.decode("utf-8", "replace").splitlines()[:1] != ["Version: " + version]:
+        raise ScannerIntegrity("Trivy scanner version mismatch")
+
+
 def install_scanner(binary, data):
     """以暫存檔加 os.replace 原子安裝掃描器。 / Install the scanner atomically through a temporary file and os.replace."""
     fd, temporary = tempfile.mkstemp(dir=binary.parent, prefix=".gitleaks-")
@@ -144,24 +221,28 @@ def install(audit):
     audit.data["subject_digest"] = subject_digest(ROOT)
     audit.stage("G1")
     packages = verify(ROOT / "requirements.lock", policy)
+    pins = image_pins(ROOT / "security/tools.lock.json")
     try:
         sca = dependency_scan(ROOT / "requirements.lock")
     except DependencyError as exc:
         if exc.evidence:
             write_json(audit.output / "sbom.cdx.json", exc.evidence['sbom'])
             audit.add("G1", "ERROR", "scan", len(packages), len(exc.evidence['findings']),
-                      "incomplete dependency query", packages=packages, sca=exc.evidence)
+                      "incomplete dependency query", packages=packages, sca=exc.evidence,
+                      image_pins=pins)
         raise
     write_json(audit.output / "sbom.cdx.json", sca["sbom"])
     audit.add("G1", "COMPLETED", "scan", len(packages), len(sca["findings"]),
-              "installation provenance and OSV preflight", packages=packages, sca=sca)
+              "installation provenance and OSV preflight", packages=packages, sca=sca,
+              image_pins=pins)
     if sca["findings"]:
         raise RuntimeError("known dependency vulnerabilities; installation blocked")
     print(f"G1 preflight verified {len(packages)} pinned packages before installation", flush=True)
     audit.stage("scanner")
-    scanner = json.loads((ROOT / "security/tools.lock.json").read_text())["gitleaks"]
+    tools = json.loads((ROOT / "security/tools.lock.json").read_text())
     if platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64"):
         raise RuntimeError("scanner pin currently supports Linux x86_64 only")
+    scanner = tools["gitleaks"]
     binary = ROOT / ".tools/gitleaks"
     binary.parent.mkdir(exist_ok=True)
     # 已存在（含 CI 快取取回）的執行檔一律重新驗證雜湊。 / An existing executable, including one restored from the CI
@@ -170,6 +251,14 @@ def install(audit):
             or hashlib.sha256(binary.read_bytes()).hexdigest() != scanner["binary_sha256"]):
         binary.unlink(missing_ok=True)
         install_scanner(binary, fetch_scanner(scanner))
+    trivy = tools["trivy"]
+    trivy_binary = ROOT / ".tools/trivy"
+    if (trivy_binary.is_symlink() or not trivy_binary.is_file()
+            or hashlib.sha256(trivy_binary.read_bytes()).hexdigest() != trivy["binary_sha256"]):
+        trivy_binary.unlink(missing_ok=True)
+        install_scanner(trivy_binary, fetch_trivy(trivy))
+    check_trivy_version(trivy_binary, trivy["version"])
+    print(f"Trivy {trivy['version']} verified", flush=True)
     from security_harness.secrets import scan
     audit.stage("G2")
     secret_scan = scan(ROOT, binary, ROOT / "security/gitleaks.toml", scanner["binary_sha256"])

@@ -1,0 +1,299 @@
+"""映像 pin 清冊與掃描器報告缺一不可，任一缺口都阻擋。
+
+Every image pin and scanner report is required; any gap blocks."""
+import json
+import re
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from security_harness import image_scan as images
+from security_harness.image_scan import ImageScanError
+from security_harness.results import decide, result
+from tests.dependency_evidence import clean_evidence
+from tests.image_evidence import REFS, clean_image_evidence, lockfile, report
+
+NOW = datetime.now(timezone.utc)
+POLICY = {"required_gates": ["G1"], "max_evidence_age_seconds": 3600,
+          "gate_contracts": {"G1": {"kind": "scan", "sca_required": True, "image_scan_required": True}}}
+
+
+def judge(packages, sca, pins, evidence, findings=0):
+    row = result("G1", "COMPLETED", "scan", len(packages), findings, "subject", "policy",
+                 "offline regression", run_id="run", packages=packages, sca=sca,
+                 image_pins=pins, images=evidence)
+    row["created_at"] = NOW.isoformat()
+    return decide([row], POLICY, "subject", "policy", NOW, run_id="run")["decision"]
+
+
+def test_complete_zero_findings_allowed_and_inventory_is_deterministic(tmp_path):
+    packages, sca = clean_evidence(2, NOW)
+    pins, evidence = clean_image_evidence(tmp_path, now=NOW)
+    assert judge(packages, sca, pins, evidence) == "ALLOW"
+    with tempfile.TemporaryDirectory() as other:
+        _, repeated = clean_image_evidence(other, now=NOW)
+    assert evidence == repeated
+    assert evidence["sbom"]["specVersion"] == "1.6"
+    assert evidence["image_count"] == len(evidence["queries"]) == 2
+    assert evidence["status"] == "COMPLETE"
+
+
+def test_unknown_severity_vulnerability_blocks(tmp_path):
+    packages, sca = clean_evidence(2, NOW)
+    lock = lockfile(tmp_path)
+    pins = images.pinned_images(lock)
+    evidence = images.scan(lock, runner=lambda pin: report(("CVE-2026-0001", "HIGH"), ("GHSA-x", "UNKNOWN"))
+                           if pin["key"] == "python_runtime" else report(), now=NOW)
+    assert [f["severity"] for f in evidence["findings"]] == ["HIGH", "UNKNOWN"]
+    assert judge(packages, sca, pins, evidence, 2) == "BLOCK"
+    assert judge(packages, sca, pins, evidence, 1) == "BLOCK"
+
+
+def test_missing_scanner_never_returns_a_clean_scan(tmp_path):
+    lock = lockfile(tmp_path)
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$") as caught:
+        images.scan(lock, runner=None, now=NOW)
+    assert caught.value.evidence["status"] == "INCOMPLETE"
+    assert caught.value.evidence["queries"][0]["error_type"] == "ImageScanError"
+    pins = images.pinned_images(lock)
+    assert judge(*clean_evidence(2, NOW), pins, caught.value.evidence) == "BLOCK"
+
+
+def test_failing_runner_keeps_error_type_without_output(tmp_path):
+    lock = lockfile(tmp_path)
+    def broken(pin):
+        raise TimeoutError("must not appear in evidence")
+    with pytest.raises(ImageScanError) as caught:
+        images.scan(lock, runner=broken, now=NOW)
+    assert "must not appear" not in json.dumps(caught.value.evidence)
+    assert caught.value.evidence["queries"][0] == {
+        "name": "python_runtime", "ref": REFS["python_runtime"], "status": "ERROR", "error_type": "TimeoutError"}
+
+
+@pytest.mark.parametrize("ref", ["python:3.12", "python:3.12-slim-bookworm", "python:latest@sha256:" + "A" * 64,
+    "python:tag@sha256:" + "a" * 63, "registry.example/python:3.12@sha256:" + "a" * 64,
+    "python:3.12@sha256:" + "a" * 64 + "extra", "", None, 42])
+def test_mutable_or_malformed_reference_is_not_a_pin(tmp_path, ref):
+    lock = lockfile(tmp_path, refs={**REFS, "python_runtime": ref})
+    with pytest.raises(ImageScanError, match="^invalid image reference$"):
+        images.pinned_images(lock)
+
+
+@pytest.mark.parametrize("change", ["drop-key", "drop-image", "symlink", "duplicate-key"])
+def test_incomplete_or_unreadable_lock_has_no_pins(tmp_path, change):
+    lock = lockfile(tmp_path)
+    if change == "drop-key":
+        data = json.loads(lock.read_text())
+        del data["postgres"]
+        lock.write_text(json.dumps(data))
+    elif change == "drop-image":
+        data = json.loads(lock.read_text())
+        del data["postgres"]["image"]
+        lock.write_text(json.dumps(data))
+    elif change == "symlink":
+        target = tmp_path / "real.json"
+        target.write_bytes(lock.read_bytes())
+        lock.unlink()
+        lock.symlink_to(target)
+    else:
+        lock.write_text('{"postgres": {"image": "x"}, "postgres": {"image": "y"}}')
+    with pytest.raises(ImageScanError):
+        images.pinned_images(lock)
+
+
+def test_changing_lock_during_scan_does_not_return_a_clean_scan(tmp_path):
+    lock = lockfile(tmp_path)
+    def changed(pin):
+        lock.write_text(lock.read_text() + " ")
+        return report()
+    with pytest.raises(ImageScanError, match="^lock changed during scan$"):
+        images.scan(lock, runner=changed, now=NOW)
+
+
+@pytest.mark.parametrize("raw", [b"not json", b'{"Results": [], "Results": []}', b'{"x": NaN}',
+    b'{"Results": {}}', b'{"Results": "none"}', b'{"Results": [[]]}',
+    b'{"Results": [{"Vulnerabilities": {}}]}', b'{"Results": [{"Vulnerabilities": [{"Severity": "HIGH"}]}]}',
+    b'{"Results": [{"Vulnerabilities": [{"VulnerabilityID": "x", "Severity": "INFORMATIONAL"}]}]}',
+    b'{"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "Severity": "HIGH"},'
+    b' {"VulnerabilityID": "CVE-1", "Severity": "HIGH"}]}]}'])
+def test_partial_or_wrong_scanner_report_never_completes(tmp_path, raw):
+    lock = lockfile(tmp_path)
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: raw, now=NOW)
+
+
+def test_oversized_report_is_refused(tmp_path, monkeypatch):
+    lock = lockfile(tmp_path)
+    monkeypatch.setattr(images, "MAX_REPORT_BYTES", 10)
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: report(), now=NOW)
+
+
+def test_scanner_list_boundaries_are_inclusive(tmp_path):
+    lock = lockfile(tmp_path)
+    many = [{"VulnerabilityID": f"CVE-2026-{i:05d}", "Severity": "LOW"} for i in range(256)]
+    both = json.dumps({"Results": [{"Vulnerabilities": many}]}).encode()
+    assert len(images.scan(lock, runner=lambda pin: both, now=NOW)["findings"]) == 512
+    crowded = json.dumps({"Results": [{"Vulnerabilities": many + [{"VulnerabilityID": "CVE-9", "Severity": "LOW"}]}]}).encode()
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: crowded, now=NOW)
+    targets = json.dumps({"Results": [{"Vulnerabilities": []} for _ in range(65)]}).encode()
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: targets, now=NOW)
+
+
+def test_image_limit_is_inclusive():
+    pins = [{"key": f"img{i}", "ref": f"img{i}:t@sha256:{'a' * 64}",
+             "name": f"img{i}", "tag": "t", "digest": "a" * 64} for i in range(8)]
+    assert len(images.sbom(pins)["components"]) == 8
+    with pytest.raises(ImageScanError, match="^image limit$"):
+        images.sbom(pins + [dict(pins[0], key="img8")])
+
+
+def test_report_size_boundary_is_inclusive(tmp_path, monkeypatch):
+    lock = lockfile(tmp_path)
+    raw = report()
+    monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw))
+    assert images.scan(lock, runner=lambda pin: raw, now=NOW)["status"] == "COMPLETE"
+    monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw) - 1)
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: raw, now=NOW)
+
+
+def test_non_bytes_runner_output_is_refused(tmp_path):
+    lock = lockfile(tmp_path)
+    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
+        images.scan(lock, runner=lambda pin: '{"Results": []}', now=NOW)
+
+
+@pytest.mark.parametrize("attack", ["missing-query", "wrong-ref", "empty-sbom", "hash", "future", "stale",
+    "missing-findings", "hidden-finding", "source", "status", "missing-pins", "wrong-pins", "empty-pins",
+    "lock-hash", "boolean-count", "boolean-schema", "failed-query", "short-report"])
+def test_tampered_or_incomplete_evidence_blocks(tmp_path, attack):
+    packages, sca = clean_evidence(2, NOW)
+    pins, evidence = clean_image_evidence(tmp_path, now=NOW)
+    if attack == "missing-query":
+        evidence["queries"].pop()
+    elif attack == "wrong-ref":
+        evidence["queries"][0]["ref"] = REFS["postgres"]
+    elif attack == "empty-sbom":
+        evidence["sbom"]["components"] = []
+    elif attack == "hash":
+        evidence["sbom_sha256"] = "0" * 64
+    elif attack == "future":
+        evidence["scanned_at"] = (NOW + timedelta(seconds=1)).isoformat()
+    elif attack == "stale":
+        evidence["scanned_at"] = (NOW - timedelta(hours=2)).isoformat()
+    elif attack == "missing-findings":
+        del evidence["findings"]
+    elif attack == "hidden-finding":
+        evidence["queries"][0]["vulnerability_ids"] = ["CVE-2026-12345"]
+    elif attack == "source":
+        evidence["source"] = "https://attacker.invalid"
+    elif attack == "status":
+        evidence["status"] = "INCOMPLETE"
+    elif attack == "missing-pins":
+        pins = None
+    elif attack == "wrong-pins":
+        pins[0]["ref"] = REFS["postgres"]
+    elif attack == "empty-pins":
+        pins = []
+    elif attack == "lock-hash":
+        evidence["lock_sha256"] = "not-a-digest"
+    elif attack == "boolean-count":
+        evidence["image_count"] = True
+    elif attack == "boolean-schema":
+        evidence["schema_version"] = True
+    elif attack == "failed-query":
+        evidence["queries"][0]["status"] = "ERROR"
+    else:
+        evidence["queries"][0]["report_sha256"] = "0" * 63
+    assert judge(packages, sca, pins, evidence) == "BLOCK"
+
+
+def test_unknown_severity_is_a_live_finding_not_a_clean_query(tmp_path):
+    lock = lockfile(tmp_path)
+    evidence = images.scan(lock, runner=lambda pin: report(("CVE-2026-0001", "UNKNOWN"))
+                           if pin["key"] == "postgres" else report(), now=NOW)
+    assert evidence["status"] == "COMPLETE" and len(evidence["findings"]) == 1
+    pins = images.pinned_images(lock)
+    assert judge(*clean_evidence(2, NOW), pins, evidence, 1) == "BLOCK"
+
+
+def test_evidence_age_boundary_is_inclusive(tmp_path):
+    packages, sca = clean_evidence(2, NOW)
+    pins, evidence = clean_image_evidence(tmp_path, now=NOW)
+    assert images.validate_evidence(evidence, pins, NOW + timedelta(seconds=3600), 3600) == 0
+    with pytest.raises(ImageScanError, match="^stale scan$"):
+        images.validate_evidence(evidence, pins, NOW + timedelta(seconds=3601), 3600)
+
+
+def test_without_image_requirement_the_same_evidence_is_not_checked(tmp_path):
+    narrow = {"required_gates": ["G1"], "max_evidence_age_seconds": 3600,
+              "gate_contracts": {"G1": {"kind": "scan", "sca_required": True}}}
+    packages, evidence = clean_evidence(2, NOW)
+    row = result("G1", "COMPLETED", "scan", len(packages), 0, "subject", "policy",
+                 "offline regression", run_id="run", packages=packages, sca=evidence)
+    row["created_at"] = NOW.isoformat()
+    assert decide([row], narrow, "subject", "policy", NOW, run_id="run")["decision"] == "ALLOW"
+
+
+def test_ambiguous_json_refused():
+    with pytest.raises(ImageScanError, match="^(?:duplicate JSON key|nonfinite JSON)$"):
+        images.strict_json(b'{"Results": [], "Results": []}')
+    with pytest.raises(ImageScanError, match="^nonfinite JSON$"):
+        images.strict_json(b'{"Results": NaN}')
+
+
+def test_checked_in_tool_pins_are_digest_pinned():
+    lock = Path(__file__).resolve().parents[1] / "security/tools.lock.json"
+    tools = json.loads(lock.read_text())
+    pins = images.pinned_images(lock)
+    assert sorted(p["key"] for p in pins) == ["postgres", "python_runtime"]
+    trivy = tools["trivy"]
+    assert trivy["platform"] == "linux-x86_64"
+    assert re.fullmatch(r"0\.\d+\.\d+", trivy["version"])
+    assert trivy["url"].startswith("https://github.com/aquasecurity/trivy/releases/download/v" + trivy["version"] + "/")
+    assert re.fullmatch(r"[0-9a-f]{64}", trivy["archive_sha256"])
+    assert re.fullmatch(r"[0-9a-f]{64}", trivy["binary_sha256"])
+
+
+def fake_scanner(tmp_path, text):
+    binary = tmp_path / "trivy"
+    binary.write_text("#!/bin/sh\n" + text + "\n")
+    binary.chmod(0o755)
+    return binary
+
+
+def test_trivy_report_returns_daemon_scan_bytes(tmp_path):
+    binary = fake_scanner(tmp_path, "echo '{\"Results\": []}'")
+    out = images.trivy_report(binary, "postgres:17.7-bookworm@sha256:" + "b" * 64)
+    assert json.loads(out) == {"Results": []}
+
+
+def test_trivy_report_failure_is_not_a_clean_report(tmp_path):
+    with pytest.raises(ImageScanError, match="^scanner failed$"):
+        images.trivy_report(fake_scanner(tmp_path, "exit 3"), "postgres:17.7-bookworm@sha256:" + "b" * 64)
+
+
+def test_missing_scanner_binary_is_unavailable(tmp_path):
+    with pytest.raises(ImageScanError, match="^scanner unavailable$"):
+        images.trivy_report(tmp_path / "absent", "postgres:17.7-bookworm@sha256:" + "b" * 64)
+
+
+def test_trivy_report_timeout_is_unavailable(tmp_path):
+    binary = fake_scanner(tmp_path, "sleep 30")
+    with pytest.raises(ImageScanError, match="^scanner unavailable$"):
+        images.trivy_report(binary, "postgres:17.7-bookworm@sha256:" + "b" * 64, timeout=1)
+
+
+def test_trivy_report_size_boundary_is_inclusive(tmp_path, monkeypatch):
+    binary = fake_scanner(tmp_path, "echo '{\"Results\": []}'")
+    raw = images.trivy_report(binary, "example@sha256:" + "c" * 64)
+    monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw))
+    assert images.trivy_report(binary, "example@sha256:" + "c" * 64) == raw
+    monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw) - 1)
+    with pytest.raises(ImageScanError, match="^report limit$"):
+        images.trivy_report(binary, "example@sha256:" + "c" * 64)

@@ -20,6 +20,8 @@ from security_harness.results import (decide, required_gate_kinds, subject_diges
                                       write_json)
 from security_harness.preflight import verify
 from security_harness.dependencies import scan as dependency_scan
+from security_harness.image_scan import ImageScanError, pinned_images as image_pins
+from security_harness.image_scan import scan as image_scan, trivy_report
 from security_harness.secrets import scan
 from security_harness.scope import validate_roe
 
@@ -117,17 +119,29 @@ def main(audit, defer_final=False):
         audit.stage("subject")
         audit.data["subject_digest"] = subject_digest(candidate)
         audit.stage("G1")
-        packages = []
+        packages, pins = [], []
+        sca = {"status": "INCOMPLETE", "findings": []}
+        images = {"status": "INCOMPLETE", "findings": []}
         try:
             packages = verify(candidate / "requirements.lock", policy)
             sca = dependency_scan(candidate / "requirements.lock")
             write_json(audit.output / "sbom.cdx.json", sca["sbom"])
-            audit.add("G1", "COMPLETED", "scan", len(packages), len(sca["findings"]),
-                      "registry/hash/age/wheel and exact-version OSV checks", packages=packages, sca=sca)
+            pins = image_pins(ROOT / "security/tools.lock.json")
+            scanner = ROOT / ".tools/trivy"
+            images = image_scan(ROOT / "security/tools.lock.json",
+                                runner=lambda pin: trivy_report(scanner, pin["ref"]))
+            write_json(audit.output / "sbom-images.cdx.json", images["sbom"])
+            audit.add("G1", "COMPLETED", "scan", len(packages), len(sca["findings"]) + len(images["findings"]),
+                      "registry/hash/age/wheel, exact-version OSV and image digest/vulnerability checks",
+                      packages=packages, sca=sca, image_pins=pins, images=images)
         except Exception as exc:
-            partial = getattr(exc, 'evidence', None) or {"status": "INCOMPLETE", "error_type": type(exc).__name__}
-            audit.add("G1", "ERROR", "scan", len(packages), len(partial.get('findings', [])),
-                      type(exc).__name__, packages=packages, sca=partial)
+            if isinstance(exc, ImageScanError) and getattr(exc, "evidence", None):
+                images = exc.evidence
+            elif getattr(exc, "evidence", None):
+                sca = exc.evidence
+            audit.add("G1", "ERROR", "scan", len(packages),
+                      len(sca.get("findings", [])) + len(images.get("findings", [])),
+                      type(exc).__name__, packages=packages, sca=sca, image_pins=pins, images=images)
         audit.stage("G2")
         try:
             scanner = json.loads((ROOT / "security/tools.lock.json").read_text())["gitleaks"]
@@ -178,7 +192,7 @@ def main(audit, defer_final=False):
             head = record.get('evidence', {}).get('coverage', {}).get('history_head')
             if head and candidate_git.head(candidate) != head:
                 raise ValueError('history changed during execution')
-        audit.data["limitations"] = ["unsigned local evidence", "lockfile SBOM and OSV only; no installed image inventory or malicious-package analysis",
+        audit.data["limitations"] = ["unsigned local evidence", "declared lockfile and image SBOM plus OSV and image scans; no KEV/EPSS or malicious-package analysis",
                                      "no full ASVS verification", "no real LLM calls"]
     except (Exception, KeyboardInterrupt, SystemExit) as exc:
         audit.fail(exc)

@@ -143,6 +143,89 @@ def test_single_url_lock_remains_supported():
     assert bootstrap.scanner_sources(lock()) == ["https://a.example/gitleaks.tar.gz"]
 
 
+def trivy_archive(member=EXECUTABLE, kind=tarfile.REGTYPE):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        info = tarfile.TarInfo("trivy")
+        info.type = kind
+        if kind == tarfile.SYMTYPE:
+            info.linkname = "/etc/passwd"
+            tar.addfile(info)
+        else:
+            info.size = len(member)
+            tar.addfile(info, io.BytesIO(member))
+    return buffer.getvalue()
+
+
+TRIVY_GOOD = trivy_archive()
+
+
+def trivy_lock(body=TRIVY_GOOD, **extra):
+    return {"url": "https://a.example/trivy.tar.gz", "archive_sha256": hashlib.sha256(body).hexdigest(),
+            "binary_sha256": hashlib.sha256(EXECUTABLE).hexdigest(), **extra}
+
+
+def test_trivy_fetch_verifies_release_and_executable_digests(monkeypatch, slept):
+    fake = Sources({"https://a.example/trivy.tar.gz": [TRIVY_GOOD]})
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+    assert bootstrap.fetch_trivy(trivy_lock()) == EXECUTABLE
+
+
+def test_trivy_digest_mismatch_moves_to_the_next_source(monkeypatch, slept):
+    fake = Sources({"https://a.example/1": [TRIVY_GOOD + b"tampered"], "https://a.example/2": [TRIVY_GOOD]})
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+    assert bootstrap.fetch_trivy(trivy_lock(urls=["https://a.example/1", "https://a.example/2"])) == EXECUTABLE
+    assert fake.calls == ["https://a.example/1", "https://a.example/2"] and slept == []
+
+
+def test_trivy_executable_digest_is_checked_after_extraction(monkeypatch, slept):
+    other = trivy_archive(b"something else")
+    fake = Sources({"https://a.example/trivy.tar.gz": [other]})
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+    with pytest.raises(bootstrap.ScannerIntegrity, match="^Trivy executable checksum mismatch"):
+        bootstrap.fetch_trivy(trivy_lock(other))
+
+
+@pytest.mark.parametrize("body", [trivy_archive(kind=tarfile.SYMTYPE), trivy_archive(kind=tarfile.DIRTYPE),
+                                  b"not a tarball"], ids=["symlink", "directory", "not-gzip"])
+def test_trivy_archive_member_must_be_a_regular_file(monkeypatch, slept, body):
+    fake = Sources({"https://a.example/trivy.tar.gz": [body]})
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+    with pytest.raises(bootstrap.ScannerIntegrity, match="Trivy archive"):
+        bootstrap.fetch_trivy(trivy_lock(body))
+
+
+def test_trivy_oversized_download_is_refused(monkeypatch, slept):
+    monkeypatch.setattr(bootstrap, "TRIVY_ARCHIVE_LIMIT", 10)
+    fake = Sources({"https://a.example/trivy.tar.gz": [b"x" * 11]})
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
+    with pytest.raises(bootstrap.ScannerIntegrity, match="^Trivy archive exceeds size limit"):
+        bootstrap.fetch_trivy(trivy_lock())
+    assert len(fake.calls) == 1
+
+
+def trivy_script(tmp_path, text):
+    binary = tmp_path / "trivy"
+    binary.write_text("#!/bin/sh\n" + text + "\n")
+    binary.chmod(0o755)
+    return binary
+
+
+def test_trivy_version_must_match_the_pin(tmp_path):
+    assert bootstrap.check_trivy_version(trivy_script(tmp_path, "echo 'Version: 0.77.0'"), "0.77.0") is None
+
+
+@pytest.mark.parametrize("text", ["echo 'Version: 0.77.1'", "echo 'trivy 0.77.0'", "echo ''", "exit 3"])
+def test_trivy_version_mismatch_or_failure_is_refused(tmp_path, text):
+    with pytest.raises(bootstrap.ScannerIntegrity, match="^Trivy scanner (version mismatch|unavailable)$"):
+        bootstrap.check_trivy_version(trivy_script(tmp_path, text), "0.77.0")
+
+
+def test_missing_trivy_binary_is_refused(tmp_path):
+    with pytest.raises(bootstrap.ScannerIntegrity, match="^Trivy scanner unavailable$"):
+        bootstrap.check_trivy_version(tmp_path / "absent", "0.77.0")
+
+
 def test_installation_is_atomic_and_executable(tmp_path):
     binary = tmp_path / "gitleaks"
     binary.write_bytes(b"old")

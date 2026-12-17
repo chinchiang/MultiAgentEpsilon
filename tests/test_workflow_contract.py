@@ -199,14 +199,14 @@ def test_static_checks_pin_rules_for_trusted_and_candidate_trees():
     assert evaluator.index('Static checks') < evaluator.index('Evaluate candidate through external oracle')
 
 
-CACHE_KEY = "key: gitleaks-${{ runner.os }}-${{ hashFiles('trusted/security/tools.lock.json') }}"
+CACHE_KEY = "key: scanners-${{ runner.os }}-${{ hashFiles('trusted/security/tools.lock.json') }}"
 
 
 @pytest.mark.parametrize("name", [contract.EVALUATION.id, contract.MUTATION.id])
 def test_scanner_cache_is_restored_before_bootstrap_and_saved_only_outside_pull_requests(name):
-    # 快取只放已由 bootstrap 驗證雜湊的 gitleaks；PR run 只讀，避免候選相關工作寫入快取。取回後 bootstrap 仍重算雜湊。 /
-    # The cache holds only the gitleaks binary bootstrap has verified; PR runs only read it, so no run that handles a
-    # candidate can write it, and bootstrap re-verifies the digest after a restore.
+    # 快取只放已由 bootstrap 驗證雜湊的兩個掃描器；PR run 只讀，避免候選相關工作寫入快取。取回後 bootstrap 仍重算雜湊。 /
+    # The cache holds only the two scanner binaries bootstrap has verified; PR runs only read it, so no run that
+    # handles a candidate can write it, and bootstrap re-verifies the digests after a restore.
     steps = job(name)
     restore, save = "uses: actions/cache/restore@", "uses: actions/cache/save@"
     assert steps.count(restore) == steps.count(save) == 1
@@ -216,7 +216,7 @@ def test_scanner_cache_is_restored_before_bootstrap_and_saved_only_outside_pull_
     assert "if: github.event_name != 'pull_request_target'" in save_step
     for marker in (restore, save):
         step = steps[steps.rindex("- name:", 0, steps.index(marker)):].split("\n      - name:", 1)[0]
-        assert "path: trusted/.tools/gitleaks\n" in step and CACHE_KEY in step, marker
+        assert "trusted/.tools/gitleaks" in step and "trusted/.tools/trivy" in step and CACHE_KEY in step, marker
 
 
 def test_only_the_split_cache_actions_are_used():
@@ -224,4 +224,6 @@ def test_only_the_split_cache_actions_are_used():
     # the end of a PR run; only the split restore and save actions are allowed.
     assert not re.search(r"uses: actions/cache@", WORKFLOW)
     assert "restore-keys" not in WORKFLOW
-    assert WORKFLOW.count("path: trusted/.tools/gitleaks\n") == WORKFLOW.count("uses: actions/cache/") == 4
+    assert WORKFLOW.count("            trusted/.tools/gitleaks\n") == 4
+    assert WORKFLOW.count("            trusted/.tools/trivy\n") == 4
+    assert WORKFLOW.count("uses: actions/cache/") == 4

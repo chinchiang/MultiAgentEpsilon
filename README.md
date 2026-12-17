@@ -79,7 +79,7 @@ python3 -I scripts/dev_db.py stop
 | 元件 | 已實作範圍 | 尚未涵蓋 |
 |---|---|---|
 | G0／G4 | [試點授權矩陣與威脅](docs/pilot-scope.zh-TW.md) | 真實應用 owner、完整威脅建模及適用性核准 |
-| G1 | PyPI metadata、固定版本／hash、冷卻期、wheel-only；鎖定檔 CycloneDX SBOM、OSV 精確版本漏洞查詢 | 安裝映像清冊、KEV／EPSS、惡意套件行為、其他生態系 |
+| G1 | PyPI metadata、固定版本／hash、冷卻期、wheel-only；鎖定檔 CycloneDX SBOM、OSV 精確版本漏洞查詢；映像 digest pin 清冊、CycloneDX SBOM、Trivy 0.77.0 弱點掃描（掃描器缺席即阻擋） | KEV／EPSS、惡意套件行為、其他生態系 |
 | G2 | 真實 Gitleaks、遮罩、工作樹及候選 HEAD 可達 blobs、限額 gzip／zip／tar 展開 | 伺服器端 Push Protection、遠端不可得歷史／快取、金鑰撤銷 |
 | 授權回歸 | 登入負例、同角色、跨租戶、管理者讀寫、欄位限制、登出、各端點身分狀態、輸入邊界、延遲副作用、契約外探測、`/health` 回應契約、租戶欄位不可改寫及完整 fixture 狀態；另含別人的密碼、請求自稱的角色或租戶、第二租戶的允許路徑、未簽章權杖、session 以外身分來源、管理員改寫租戶、方法覆寫、不存在與無權讀取不可區分、刪除後匯出及權杖不可預測性；62 個案例 | 完整 G5／Web/API 黑箱掃描、TLS／CSRF／JWT／SSRF |
 | 政策與證據 | 嚴格結果格式、故障阻擋、subject／policy digest、基準變更檢查、CI 簽章與來源驗證 | 專用可信發布器正式部署、例外生命週期、普通開發者的完整遠端繞過驗收 |
@@ -196,7 +196,7 @@ Reports are created before configuration parsing at `artifacts/<run-id>/report.j
 | Area | Implemented | Not yet established |
 |---|---|---|
 | G0/G4 | Synthetic scope, authorization matrix, threat examples | Product owner, full threat model, approved applicability |
-| G1 | PyPI provenance, pinned hashes, cooling, wheel-only installation, declared-lock CycloneDX SBOM, OSV queries | Installed-image inventory, KEV/EPSS, malicious-package behavior, other ecosystems |
+| G1 | PyPI provenance, pinned hashes, cooling, wheel-only installation, declared-lock CycloneDX SBOM, OSV queries, image digest-pin inventory, CycloneDX SBOM and Trivy 0.77.0 vulnerability scans (a missing scanner blocks) | KEV/EPSS, malicious-package behavior, other ecosystems |
 | G2 | Gitleaks; worktree and candidate-HEAD history; bounded gzip/ZIP/tar expansion and metadata scanning | Server-side push protection, unavailable history/caches, credential revocation |
 | AUTH | 62 synthetic authentication/authorization, side-effect and out-of-contract probe cases | Complete product DAST, TLS, CSRF, JWT, SSRF testing |
 | Policy/evidence | Strict contracts, failure blocking, digests, protected changes, CI signatures and source verification | Dedicated publisher deployment, exception lifecycle, complete developer-role remote probes |

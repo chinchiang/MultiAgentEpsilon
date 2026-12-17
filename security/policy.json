@@ -37,7 +37,8 @@
   "gate_contracts": {
     "G1": {
       "kind": "scan",
-      "sca_required": true
+      "sca_required": true,
+      "image_scan_required": true
     },
     "G2": {
       "kind": "scan",
