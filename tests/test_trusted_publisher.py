@@ -78,9 +78,9 @@ def bundle():
                       "scanned_leaves": 1, "scanned_bytes": 1, "expanded_bytes": 0, "archives": 0,
                       "history_blobs": 1, "unsupported_files": 0, "history_head": "b"*40}, "findings": []}),
                result("AUTH", "COMPLETED", "test", len(policy["gate_contracts"]["AUTH"]["case_ids"]), 0, subject, "f"*64, "synthetic", run_id=run_id,
-                      cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]],
-                      isolation=clean_isolation())]
+                      cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]])]
     records[0]["packages"], records[0]["sca"] = clean_evidence(23, now)
+    records[2]["isolation"] = clean_isolation(records[0]["sca"]["lock_sha256"])
     with tempfile.TemporaryDirectory() as directory:
         records[0]["image_pins"], records[0]["images"] = clean_image_evidence(directory, now=now)
     for record in records:
@@ -889,5 +889,26 @@ def test_run_attempt_and_final_steps_are_refused_by_their_own_checks(bundle, att
     elif attack == "signing_step_failed":
         jobs["Attest evaluator-owned evidence"]["steps"][0]["conclusion"] = "failure"
     else: jobs["trusted-security-pilot"]["steps"][0]["conclusion"] = "failure"
+    with pytest.raises(publisher.Denied, match=f"^{code}$"):
+        publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("variant", ["fixed", "vulnerable"])
+@pytest.mark.parametrize("field", ["scanner", "updated_at", "full_lock"])
+def test_publication_requires_matching_scan_database_and_full_lock(bundle, variant, field):
+    def change(data):
+        records = {r["gate"]: r for r in data["records"]}
+        if field == "full_lock":
+            records["G1"]["sca"]["lock_sha256"] = "e" * 64
+            records["AUTH"]["isolation"].update(candidate_lock_sha256="e"*64, runtime_lock_sha256="e"*64)
+        else:
+            database = records["G1"]["images"]["database"]
+            database[field] = ("0.78.0" if field == "scanner" else
+                               (bundle["now"] - timedelta(minutes=1)).isoformat())
+
+    path = next(p for p, raw in bundle["files"].items()
+                if p.endswith("/report.json") and json.loads(raw)["variant"] == variant)
+    mutate_json(bundle, path, change)
+    code = "FULL_LOCK_MISMATCH" if field == "full_lock" else "IMAGE_DATABASE_CHANGED"
     with pytest.raises(publisher.Denied, match=f"^{code}$"):
         publisher.validate_bundle(**bundle)

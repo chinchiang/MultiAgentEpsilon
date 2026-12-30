@@ -550,3 +550,27 @@ def test_base_image_is_checked_before_offline_build(monkeypatch, state):
     assert len(calls) == (3 if state == "missing" else 1)
     if state == "missing":
         assert calls[1][-2] == "pull" and calls[0] == calls[2]
+
+
+@pytest.mark.parametrize("change", ["clean", "missing", "hash", "test-tool"])
+def test_runtime_subset_must_match_full_lock_except_test_tools(tmp_path, change):
+    from scripts.build_runtime import TEST_ONLY, runtime_requirements, verify_runtime_subset
+
+    full = tmp_path / "requirements.lock"
+    packages = ["demo-one", "demo-two", *sorted(TEST_ONLY)]
+    full.write_text("".join(name + "==1 --hash=sha256:" + "b"*64 + "\n" for name in packages))
+    subset = tmp_path / "runtime.lock"
+    text, excluded = runtime_requirements(full.read_text())
+    if change == "missing":
+        text = text.split("\n", 1)[1]
+    elif change == "hash":
+        text = text.replace("b"*64, "a"*64, 1)
+    elif change == "test-tool":
+        text = full.read_text()
+    subset.write_text(text)
+    if change == "clean":
+        assert verify_runtime_subset(full, subset) == [("demo-one", "1"), ("demo-two", "1")]
+        assert set(excluded) == TEST_ONLY
+    else:
+        with pytest.raises(ValueError, match="runtime lock subset"):
+            verify_runtime_subset(full, subset)

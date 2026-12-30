@@ -385,4 +385,4 @@ def test_scanner_database_change_invalidates_coverage(tmp_path, monkeypatch):
         images.scan_pinned_images(tmp_path)
     assert commands[0][-1] == "--download-db-only"
     assert len(commands) == 3 and all("--skip-db-update" in cmd for cmd in commands[1:])
-    assert error.value.evidence["queries"][0]["error_type"] == "ImageCoverageError"
+    assert error.value.evidence["queries"][0]["error_type"] == "ImageDatabaseChanged"

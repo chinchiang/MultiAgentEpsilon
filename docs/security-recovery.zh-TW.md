@@ -22,6 +22,13 @@
 
 映像證據第 2 版以目標摘要、套件、版本與公告區分發現。每個映像上限 4,096 筆、32 MiB，超限阻擋。弱點庫更新時間須在掃描前 48 小時內。沿用既有發布基準下限，等 main 完整通過後再更新。操作依 [README](../README.md#開始執行)。
 
+## 完整 lock、執行清單與重跑條件
+
+- 完整的 `requirements.lock` 包含測試工具。G1 的 `sca.lock_sha256`、AUTH 的 `candidate_lock_sha256` 與 `runtime_lock_sha256` 都指向完整檔案。AUTH 完成時，三者須相等。CI 自檢與發布端再比對修正版和指定缺陷版的完整摘要。若出現 `FULL_LOCK_MISMATCH`，先核對可信基準與候選檔案。相依變更須先經審查並重建映像。
+- 建置報告分列 `full_lock_sha256`、`runtime_subset_sha256` 與 `excluded_test_packages`。建置時從完整清單排除五個測試套件，核對其餘項目的名稱、版本及允許的 SHA-256 集合。成品 SBOM 的 Python 套件只與此執行清單逐項比對名稱及版本。兩份清單的摘要用途不同。
+- 掃描中換庫會在 G1 查詢記錄留下 `ImageDatabaseChanged` 並阻擋。兩版各自驗證後，CI 自檢與發布端另核對掃描器版本、弱點庫格式及更新時間。任一不同即拒絕並回報 `IMAGE_DATABASE_CHANGED`。此比對涵蓋中繼資料，未驗證資料庫檔案的逐位元組一致性。
+- 換庫後等待更新完成，確認已清理，再以新的工作流程執行嘗試重跑**全部工作**（`gh run rerun <run-id>`）。不得只重跑失敗工作、沿用舊報告或延長單輪 600 秒上限。沒有自動重試。本機驗收須重新執行兩版，單獨執行任一版無法驗證跨版一致性。
+
 ## 映像修補與驗收
 
 同一份 Trivy 弱點庫（2026-12-30 UTC）查詢 Linux x86_64。表內為各套件的發現筆數，跨發行版的公告涵蓋範圍不同。完整清冊與報告僅留在本機及受控 CI 產物。
@@ -59,6 +66,13 @@ Baseline main `43fc9a4`. The [scheduled evidence](https://github.com/chinchiang/
 | 5 Local completion | Shared download and digest checks. Allow 90 seconds for database refresh and 15 seconds per identity check before scanning and after each image. Allow 105 seconds per scan plus 15 seconds for the process, 600 seconds per security run, and 25 extra minutes across both runs in CI. Recheck the schedule after merge. |
 
 Image evidence v2 distinguishes findings by target hash, package, version and advisory. Exceeding 4,096 occurrences or 32 MiB per image blocks. The vulnerability database must have updated in the 48 hours preceding the scan. Keep the approved publisher floor until main passes in full. Follow the [README](../README.md#run-the-pilot).
+
+## Full lock, runtime subset and reruns
+
+- The full `requirements.lock` includes test tools. G1's `sca.lock_sha256` and AUTH's `candidate_lock_sha256` and `runtime_lock_sha256` refer to the full file. All three must agree when AUTH completes. CI self-check and publication also compare full lock digests between the fixed and seeded variants. On `FULL_LOCK_MISMATCH`, check the trusted baseline and candidate files. Dependency changes require review and an image rebuild.
+- The build report separates `full_lock_sha256`, `runtime_subset_sha256` and `excluded_test_packages`. Exclude the five test packages and check the remaining names, versions and allowed SHA-256 sets. Compare the final Python SBOM names and versions only with this runtime subset. The two digests serve different purposes.
+- A database change during scanning blocks G1 and records `ImageDatabaseChanged` in the query. After validating both variants, CI self-check and publication compare scanner version, database schema and update timestamp. A mismatch fails with `IMAGE_DATABASE_CHANGED`. This verifies metadata only. It does not establish byte identity of the database file.
+- After an update settles and cleanup completes, rerun **all jobs** in a fresh workflow attempt with `gh run rerun <run-id>`. Never rerun only failed jobs, reuse earlier reports or extend the 600-second per-run limit. There is no automatic retry. Repeat both variants locally. A standalone run cannot verify consistency across variants.
 
 ## Image remediation and acceptance
 

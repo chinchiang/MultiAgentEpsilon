@@ -64,6 +64,10 @@ class ImageCoverageError(ImageScanError):
     pass
 
 
+class ImageDatabaseChanged(ImageCoverageError):
+    pass
+
+
 class ImageLimitError(ImageScanError):
     pass
 
@@ -260,7 +264,7 @@ def scan_pinned_images(root):
     def run(pin):
         raw = trivy_report(binary, pin["ref"])
         if database_identity(binary) != initial:
-            raise ImageCoverageError("scanner database changed")
+            raise ImageDatabaseChanged("scanner database changed")
         return raw
 
     return scan(lock, runner=run, database=lambda: initial)

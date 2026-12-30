@@ -196,6 +196,12 @@ Artifact-only contract, shared by the publisher and the CI self-check.
                 run_id=negative["run_id"])["decision"] == "ALLOW", "NEGATIVE_GATES")
     negative_scan = next(r for r in normalized if r["gate"] == "G2")
     need(negative_scan["evidence"]["coverage"].get("history_head") == settings["evaluator_sha"], "NEGATIVE_HISTORY")
+    # 兩輪各自通過後仍須核對完整 lock 與弱點庫，換版須重跑整個工作流程。
+    # Both validated runs must share the full lock and scanner database. A change requires a full workflow rerun.
+    fixed_g1 = next(r for r in report["records"] if r["gate"] == "G1")
+    negative_g1 = next(r for r in normalized if r["gate"] == "G1")
+    need(fixed_g1["sca"]["lock_sha256"] == negative_g1["sca"]["lock_sha256"], "FULL_LOCK_MISMATCH")
+    need(fixed_g1["images"]["database"] == negative_g1["images"]["database"], "IMAGE_DATABASE_CHANGED")
     return counts["tests"]
 
 

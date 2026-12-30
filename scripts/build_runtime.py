@@ -44,6 +44,17 @@ Drop test-only tooling from the approved lock, keeping every other pin and hash 
     return '\n'.join(kept) + '\n', sorted(dropped)
 
 
+def verify_runtime_subset(full, subset):
+    """僅排除測試工具，其餘名稱、版本與允許的雜湊集合必須相符。
+
+Exclude only test tools and match every other name, version and allowed hash set."""
+    approved = [r for r in parse_lock(full) if r["name"] not in TEST_ONLY]
+    runtime = parse_lock(subset)
+    if runtime != approved:
+        raise ValueError("runtime lock subset mismatch")
+    return [(r["name"], r["version"]) for r in runtime]
+
+
 def verify_runtime_inventory(inventory, expected):
     """要求建置後的 Python 套件與執行用 lock 逐項相符。
 
@@ -105,8 +116,11 @@ def build(audit):
         context = Path(directory) / "runtime"
         context.mkdir()
         runtime_lock, excluded = runtime_requirements((ROOT / 'requirements.lock').read_text())
-        (context / 'requirements.lock').write_text(runtime_lock)
-        expected = [(r['name'], r['version']) for r in parse_lock(context / 'requirements.lock')]
+        subset = context / 'requirements.lock'
+        subset.write_text(runtime_lock)
+        expected = verify_runtime_subset(ROOT / 'requirements.lock', subset)
+        audit.data.update(full_lock_sha256=inputs["lock_sha256"], runtime_subset_sha256=digest_file(subset),
+                          excluded_test_packages=excluded)
         shutil.copyfile(ROOT / 'security/runtime/server.py', context / 'server.py')
         shutil.copyfile(ROOT / 'security/runtime/request.py', context / 'request.py')
         shutil.copytree(ROOT / '.state/runtime-wheels', context / 'wheels')

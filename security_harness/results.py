@@ -173,6 +173,7 @@ A completed authorization test must carry the isolation checks of both container
             raise ValueError("container isolation not verified")
     if (any(not isinstance(evidence.get(key), str) or not re.fullmatch("[0-9a-f]{64}", evidence[key])
             for key in ("candidate_lock_sha256", "runtime_lock_sha256"))
+            or evidence["candidate_lock_sha256"] != evidence["runtime_lock_sha256"]
             or type(evidence.get("bridge_attempts")) is not int or evidence["bridge_attempts"] not in (1, 2)):
         raise ValueError("isolation evidence incomplete")
 
@@ -182,6 +183,7 @@ def decide(records: list[dict], policy: dict, subject: str, policy_digest: str,
     now = now or datetime.now(timezone.utc)
     reasons = []
     seen = set()
+    full_locks = set()
     try:
         validate_policy(policy)
     except (ValueError, TypeError, AttributeError):
@@ -248,12 +250,14 @@ def decide(records: list[dict], policy: dict, subject: str, policy_digest: str,
                     python_findings -= image_findings
                 validate_dependencies(record["sca"], record["packages"], record["coverage_count"],
                                       python_findings, now, policy["max_evidence_age_seconds"])
+                full_locks.add(record["sca"]["lock_sha256"])
             if completed and record["kind"] == "test":
                 validate_cases(record["cases"], policy["gate_contracts"][gate])
                 if (record["coverage_count"] != len(record["cases"]) or
                         record["findings"] != sum(not c["passed"] for c in record["cases"])):
                     raise ValueError("case summary mismatch")
                 validate_isolation(record.get("isolation"))
+                full_locks.add(record["isolation"]["candidate_lock_sha256"])
         except (KeyError, ValueError, TypeError, AttributeError):
             reasons.append(f"{gate}: invalid, missing, stale or mismatched evidence")
             continue
@@ -261,6 +265,8 @@ def decide(records: list[dict], policy: dict, subject: str, policy_digest: str,
             reasons.append(f"{gate}: {record['execution']}")
         if record["findings"]:
             reasons.append(f"{gate}: confirmed findings")
+    if len(full_locks) > 1:
+        reasons.append("full dependency lock mismatch")
     for gate in policy["required_gates"]:
         if gate not in seen:
             reasons.append(f"{gate}: missing required gate")
