@@ -2,9 +2,10 @@ flowchart TB
     Source["候選原始碼／PR head<br/>Candidate source as data"] --> Run
     Trust["受信任基準／政策／RoE<br/>Trusted baseline / policy / RoE"] --> Run
     subgraph Evaluator["可信評估端 / Trusted evaluator"]
-        Run["supervisor／限額 worker<br/>Registered, bounded execution"] --> Scan["G1：來源／SBOM／OSV；G2：機密<br/>Provenance / SCA / secret scanning"]
-        Scan --> Oracle["AUTH：62 案例、完整副作用、延遲變動與契約外探測<br/>62 cases / full state / delayed writes / probes"]
+        Run["supervisor／限額 worker<br/>Registered, bounded execution"] --> Scan["G1 套件與映像清冊／OSV、Trivy<br/>Lock and image SBOMs / OSV and Trivy<br/>G2 機密掃描 / Gitleaks"]
+        Scan -->|"完整且零發現 / Complete and clean"| Oracle["AUTH：62 案例、完整副作用、延遲變動與契約外探測<br/>62 cases / full state / delayed writes / probes"]
         Oracle --> Decision["確定性判定／故障即阻擋<br/>Deterministic ALLOW / BLOCK"]
+        Scan -->|"失敗或有發現 / Error or findings"| Skip["略過 AUTH / NOT_RUN"] --> Decision
         Decision --> Report["摘要綁定與清理證據<br/>Bound report and cleanup"]
     end
     Oracle <-->|"HTTP bridge／獨立 DB 查核<br/>Independent database checks"| Isolation["隔離 app／DB：無網路、限權與限額<br/>Networkless, bounded containers"]
@@ -19,9 +20,11 @@ flowchart TB
         Score --> Advisory["僅供參考，不決定閘門<br/>Advisory only; no gate authority"]
     end
     Source ~~~ Cases
-    Report --> CI["正式 CI／最新 head 獨立核准<br/>Formal CI / independent exact-head approval"]
-    CI --> Signed["獨立 runner 簽署 ZIP 摘要<br/>Separate artifact attestation job"]
-    CI --> Mutation["獨立 job：可信基準突變測試<br/>Separate trusted mutation job"]
+    CI["PR 最新提交須獨立核准<br/>Independent approval of PR head"] --> Run
+    Report -->|"CI 成功路徑 / CI success path"| Evidence["CI 評估、清理與上傳成功<br/>Successful evaluation, cleanup and upload"]
+    Evidence --> Signed["獨立 runner 簽署 ZIP 摘要<br/>Separate artifact attestation job"]
+    Trigger["工作流程觸發 / Workflow trigger"] --> Mutation["獨立 job：可信基準突變測試<br/>Separate trusted mutation job"]
+    Evidence --> Final
     Signed --> Final["評估、簽章與突變全成功才放行<br/>Evaluation, signing and mutation all successful"]
     Mutation --> Final
     Final --> Rules["main 規則啟用／無 bypass<br/>Active rules; shared Actions source"]
