@@ -30,7 +30,7 @@ MAX_VULNERABILITIES = 4096
 # 完整弱點 JSON 可達數 MB；證據只保存解析後的發現清單，原始報告不進報告檔。 / A full vulnerability report can
 # reach several megabytes; evidence keeps only the parsed finding list, never the raw report.
 MAX_REPORT_BYTES = 32 * 1024 * 1024
-# 單一映像的掃描期限；外層子程序逾時略大於此值。 / The scan deadline for one image
+# 單一映像的掃描期限不含弱點庫更新，外層子程序逾時略大於此值。 / The scan deadline for one image
 # excluding database refresh; the outer subprocess timeout is just beyond it.
 REFRESH_SECONDS = 90
 VERSION_SECONDS = 15
@@ -170,12 +170,14 @@ still a finding."""
             package, version = item.get("PkgName"), item.get("InstalledVersion")
             if not all(isinstance(v, str) and v.strip() and len(v) <= 512 for v in (package, version)):
                 raise ImageScanError("invalid package")
-            key = (target, package, version, advisory)
+            # 只記錄套件與版本的聯合摘要。 / Bind package and version without storing their raw values.
+            identity = hashlib.sha256(encoded([package, version])).hexdigest()
+            key = (target, identity, advisory)
             if key in seen:
                 raise ImageDuplicateError("duplicate vulnerability")
             seen.add(key)
             findings.append({"image": pin["key"], "ref": pin["ref"], "target_sha256": target,
-                             "package": package, "version": version,
+                             "package_sha256": identity,
                              "vulnerability_id": advisory, "severity": severity})
     return sorted(findings, key=encoded)
 
@@ -235,6 +237,8 @@ def scan_pinned_images(root):
     bounded_output([str(binary), "image", "--skip-version-check", "--no-progress", "--download-db-only"],
                    b"", timeout=REFRESH_SECONDS, env=docker_environment())
     initial = database_identity(binary)
+    if initial["scanner"] != strict_json(read_regular(lock, 1024**2))["trivy"]["version"]:
+        raise ImageIdentityError("scanner version mismatch")
 
     def run(pin):
         raw = trivy_report(binary, pin["ref"])
@@ -333,17 +337,16 @@ any mismatch blocks."""
     checked = set()
     for item in observed:
         if not isinstance(item, dict) or set(item) != {
-                "image", "ref", "target_sha256", "package", "version", "vulnerability_id", "severity"}:
+                "image", "ref", "target_sha256", "package_sha256", "vulnerability_id", "severity"}:
             raise ImageScanError("invalid finding")
         pair = (item.get("image"), item.get("ref"))
         advisory = item.get("vulnerability_id")
         if (pair not in groups or not isinstance(advisory, str) or not VULN_ID.fullmatch(advisory)
                 or item.get("severity") not in SEVERITIES
-                or not re.fullmatch("[0-9a-f]{64}", item.get("target_sha256", ""))
-                or not all(isinstance(item.get(k), str) and item[k].strip() and len(item[k]) <= 512
-                           for k in ("package", "version"))):
+                or not all(isinstance(item[k], str) and re.fullmatch("[0-9a-f]{64}", item[k])
+                           for k in ("target_sha256", "package_sha256"))):
             raise ImageScanError("invalid finding")
-        key = (pair, item["target_sha256"], item["package"], item["version"], advisory)
+        key = (pair, item["target_sha256"], item["package_sha256"], advisory)
         if key in checked:
             raise ImageScanError("duplicate finding")
         checked.add(key)

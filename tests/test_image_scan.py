@@ -356,7 +356,8 @@ def test_trivy_report_size_boundary_is_inclusive(tmp_path, monkeypatch):
         images.trivy_report(binary, "example@sha256:" + "c" * 64)
 
 
-def test_scanner_database_change_invalidates_coverage(tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", ["scanner", "updated_at", "wrong-pin"])
+def test_scanner_database_change_invalidates_coverage(tmp_path, monkeypatch, change):
     directory = tmp_path / "security"
     directory.mkdir()
     pins = images.pinned_images(lockfile(directory))
@@ -366,21 +367,29 @@ def test_scanner_database_change_invalidates_coverage(tmp_path, monkeypatch):
     lock = directory / "tools.lock.json"
     import hashlib
     tools = json.loads(lock.read_text())
-    tools["trivy"] = {"binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    tools["trivy"] = {"version": "0.77.0", "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
     lock.write_text(json.dumps(tools))
-    versions = iter(["0.77.0", "9.9.9", "0.77.0"])
+    calls = iter(range(3))
     commands = []
 
     def output(command, *args, **kwargs):
         if command[1] == "version":
-            return json.dumps({"Version": next(versions), "VulnerabilityDB": {
-                "Version": 2, "UpdatedAt": NOW.isoformat()}}).encode()
+            index = next(calls)
+            changed = index == 1 and change == "scanner" or index == 0 and change == "wrong-pin"
+            stamp = NOW - timedelta(minutes=1) if change == "updated_at" and index == 1 else NOW
+            return json.dumps({"Version": "9.9.9" if changed else "0.77.0", "VulnerabilityDB": {
+                "Version": 2, "UpdatedAt": stamp.isoformat()}}).encode()
         commands.append(command)
         if command[-1] == "--download-db-only":
             return b""
         return report(next(pin for pin in pins if pin["ref"] == command[-1]))
 
     monkeypatch.setattr(images, "bounded_output", output)
+    if change == "wrong-pin":
+        with pytest.raises(images.ImageIdentityError):
+            images.scan_pinned_images(tmp_path)
+        assert len(commands) == 1
+        return
     with pytest.raises(ImageScanError, match="incomplete image coverage") as error:
         images.scan_pinned_images(tmp_path)
     assert commands[0][-1] == "--download-db-only"
@@ -436,3 +445,13 @@ def test_shared_advisory_survives_target_and_version_changes(tmp_path):
     evidence["findings"][0]["severity"] = "LOW"
     with pytest.raises(ImageScanError, match="finding summary mismatch"):
         images.validate_evidence(evidence, pins, NOW, 3600)
+
+
+def test_package_metadata_is_bound_without_preserving_raw_values(tmp_path):
+    pin = images.pinned_images(lockfile(tmp_path))[0]
+    data = json.loads(report(pin, ("CVE-1", "MEDIUM")))
+    data["Results"][0]["Vulnerabilities"][0].update(PkgName="https://example.invalid", InstalledVersion="private-value")
+    row, = images.findings_for(pin, data)
+    assert "example.invalid" not in json.dumps(row)
+    assert "private-value" not in json.dumps(row)
+    assert re.fullmatch("[0-9a-f]{64}", row["package_sha256"])
