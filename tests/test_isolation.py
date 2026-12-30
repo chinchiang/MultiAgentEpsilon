@@ -1,7 +1,6 @@
 import shutil
 import subprocess
 import json
-import hashlib
 import socket
 from pathlib import Path
 
@@ -61,17 +60,17 @@ else:
 
 
 def test_candidate_dependency_change_refused_before_container_start(tmp_path, monkeypatch):
+    from security_harness import runtime_images
     baseline = tmp_path / "baseline"
     baseline.mkdir()
-    paths = {"requirements-build.lock": "build_lock_sha256", "requirements.lock": "lock_sha256", "security/runtime/server.py": "server_sha256",
-             "scripts/build_runtime.py": "builder_sha256", "security/runtime/request.py": "request_sha256"}
-    runtime = {"image_id": "unused", "base_image": json.loads((ROOT / "security/tools.lock.json").read_text())["python_runtime"]["image"]}
-    for name, key in paths.items():
+    for name in runtime_images.INPUTS:
         target = baseline / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((ROOT / name).read_bytes())
-        runtime[key] = hashlib.sha256(target.read_bytes()).hexdigest()
-    (baseline / "security/tools.lock.json").write_bytes((ROOT / "security/tools.lock.json").read_bytes())
+    tools = json.loads((baseline / "security/tools.lock.json").read_text())
+    runtime = {**runtime_images.runtime_digests(baseline), "image_id": "sha256:" + "a"*64,
+               "database_image_id": "sha256:" + "b"*64, "base_image": tools["python_runtime"]["image"],
+               "database_base_image": tools["postgres"]["image"]}
     (baseline / ".state").mkdir()
     (baseline / ".state/runtime-image.json").write_text(json.dumps(runtime))
     candidate = tmp_path / "candidate"
@@ -503,3 +502,51 @@ def test_runtime_inventory_matches_approved_packages(change):
     else:
         with pytest.raises(ValueError, match="runtime package inventory"):
             verify_runtime_inventory({"components": rows}, [("example-pkg", "1")])
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "path", "digest"])
+def test_offline_image_rejects_invalid_apks(tmp_path, monkeypatch, change):
+    from scripts import build_runtime
+
+    tools = json.loads((ROOT / "security/tools.lock.json").read_text())
+    pins = tools["alpine"]
+    name = next(iter(pins))
+    if change == "missing":
+        del pins[name]
+    elif change == "duplicate":
+        pins["busybox-1.0-r1.apk"] = pins[name]
+    elif change == "path":
+        pins["../" + name] = pins.pop(name)
+    else:
+        (tmp_path / ".state/apk").mkdir(parents=True)
+        (tmp_path / ".state/apk" / name).write_bytes(b"changed")
+    monkeypatch.setattr(build_runtime, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="APK"):
+        build_runtime.patched_base(tmp_path, tools, "python_runtime")
+
+
+@pytest.mark.parametrize("state", ["present", "missing", "wrong", "malformed"])
+def test_base_image_is_checked_before_offline_build(monkeypatch, state):
+    from scripts import build_runtime
+
+    pin = build_runtime.pinned_images(ROOT / "security/tools.lock.json")[0]
+    expected = pin["name"] + "@sha256:" + pin["digest"]
+    calls = []
+
+    def docker(command, **kwargs):
+        calls.append(command)
+        if state == "missing" and len(calls) == 1:
+            return subprocess.CompletedProcess(command, 1)
+        refs = {"wrong": ["other"], "malformed": expected}.get(state, [expected])
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(refs).encode())
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    if state in ("wrong", "malformed"):
+        with pytest.raises(ValueError, match="base image digest mismatch"):
+            build_runtime.prepare_base(pin)
+    else:
+        build_runtime.prepare_base(pin)
+    assert all(command[-1] == pin["ref"] for command in calls)
+    assert len(calls) == (3 if state == "missing" else 1)
+    if state == "missing":
+        assert calls[1][-2] == "pull" and calls[0] == calls[2]

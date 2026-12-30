@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
+from security_harness.runtime_images import runtime_images
 from security_harness.results import DATABASE_TMPFS, DATABASE_USER
 from security_harness.processes import docker_command, docker_environment
 
@@ -56,8 +57,11 @@ def ready():
 
 
 def start():
+    image = runtime_images(ROOT)["database_image_id"]
     current = owned()
     if current:
+        if current["Image"] != image:
+            raise RuntimeError("stop the stale database before starting the rebuilt image")
         if not STATE.exists():
             raise RuntimeError("owned container has no connection state; stop it before rebuilding")
         if not current["State"]["Running"]:
@@ -72,7 +76,6 @@ def start():
         info = json.loads(network.stdout)[0]
         if info.get("Labels", {}).get("epsilon.fixture") != "synthetic-only":
             raise RuntimeError("network is not the owned fixture network")
-    image = json.loads((ROOT / "security/tools.lock.json").read_text())["postgres"]["image"]
     password = secrets.token_hex(24)
     STATE.parent.mkdir(mode=0o700, exist_ok=True)
     env_file = STATE.parent / "postgres.env"

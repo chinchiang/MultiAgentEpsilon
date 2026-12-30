@@ -30,9 +30,11 @@ MAX_VULNERABILITIES = 4096
 # 完整弱點 JSON 可達數 MB；證據只保存解析後的發現清單，原始報告不進報告檔。 / A full vulnerability report can
 # reach several megabytes; evidence keeps only the parsed finding list, never the raw report.
 MAX_REPORT_BYTES = 32 * 1024 * 1024
-# 單一映像的掃描期限（含首次的弱點資料庫下載）；外層子程序逾時略大於此值。 / The scan deadline for one image
-# (including a first-time vulnerability database download); the outer subprocess timeout is just beyond it.
-SCAN_SECONDS = 150
+# 單一映像的掃描期限；外層子程序逾時略大於此值。 / The scan deadline for one image
+# excluding database refresh; the outer subprocess timeout is just beyond it.
+REFRESH_SECONDS = 90
+VERSION_SECONDS = 15
+SCAN_SECONDS = 105
 PROCESS_SECONDS = SCAN_SECONDS + 15
 # 只接受名稱:標籤@雜湊；沒有 digest 的可變標籤一律拒絕。 / Only name:tag@digest is accepted; a mutable tag
 # without a digest is always refused.
@@ -193,9 +195,9 @@ def check_database(identity, now):
 
 
 def database_identity(binary, now=None):
-    """掃描後查核本機弱點庫更新時間。 / Check the local vulnerability database timestamp after scanning."""
+    """查核本機弱點庫更新時間。 / Check the local vulnerability database timestamp."""
     info = strict_json(bounded_output([str(binary), "version", "--format", "json"], b"",
-                                      timeout=15, env=docker_environment()))
+                                      timeout=VERSION_SECONDS, env=docker_environment()))
     db = info["VulnerabilityDB"]
     identity = {"scanner": info["Version"], "schema": db["Version"], "updated_at": db["UpdatedAt"]}
     check_database(identity, now or datetime.now(timezone.utc))
@@ -214,7 +216,19 @@ def runtime_sbom(root, image_id):
             or component.get("type") != "container" or not isinstance(inventory.get("components"), list)
             or not inventory["components"]):
         raise ImageCoverageError("invalid runtime inventory")
-    return inventory
+    rows = []
+    for row in inventory["components"]:
+        clean = {k: row[k] for k in ("name", "type", "version", "purl") if k in row}
+        if (not {"name", "type"} <= clean.keys()
+                or any(not isinstance(v, str) or not re.fullmatch(r"[a-zA-Z0-9._+@~/-]{1,512}", v)
+                       for k, v in clean.items() if k != "purl")
+                or ("purl" in clean and not re.fullmatch(
+                    r"pkg:(?:apk|pypi)/(?:[A-Za-z0-9_.+@~/-]|%2B)+(?:[?]arch=[A-Za-z0-9_-]+&distro=[0-9.]+)?",
+                    clean["purl"]))):
+            raise ImageCoverageError("invalid inventory component")
+        rows.append(clean)
+    return {"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1,
+            "metadata": {"component": {"type": "container", "name": image_id}}, "components": rows}
 
 
 def trivy_report(binary, ref, timeout=PROCESS_SECONDS):
@@ -223,7 +237,7 @@ def trivy_report(binary, ref, timeout=PROCESS_SECONDS):
 Scan one local-daemon image with the pinned scanner; daemon reads only,
 never a remote pull."""
     command = [str(binary), "image", "--image-src", "docker", "--scanners", "vuln",
-               "--severity", ",".join(SEVERITIES), "--format", "json",
+               "--skip-db-update", "--severity", ",".join(SEVERITIES), "--format", "json",
                "--no-progress", "--skip-version-check", "--timeout", f"{SCAN_SECONDS}s", ref]
     try:
         return bounded_output(command, b"", timeout=timeout, limit=MAX_REPORT_BYTES, env=docker_environment())
@@ -239,8 +253,17 @@ def scan_pinned_images(root):
     """核對工具身分並取得含弱點庫版本的證據。 / Verify the tool and bind database metadata to the scan."""
     binary = verified_scanner(root)
     lock = root / "security/tools.lock.json"
-    return scan(lock, runner=lambda pin: trivy_report(binary, pin["ref"]),
-                database=lambda: database_identity(binary))
+    bounded_output([str(binary), "image", "--skip-version-check", "--no-progress", "--download-db-only"],
+                   b"", timeout=REFRESH_SECONDS, env=docker_environment())
+    initial = database_identity(binary)
+
+    def run(pin):
+        raw = trivy_report(binary, pin["ref"])
+        if database_identity(binary) != initial:
+            raise ImageCoverageError("scanner database changed")
+        return raw
+
+    return scan(lock, runner=run, database=lambda: initial)
 
 
 def scan(lock, runner=None, now=None, *, database=None):

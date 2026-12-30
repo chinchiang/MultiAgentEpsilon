@@ -28,6 +28,7 @@ def install_test_scanner(root, offline=None):
     binary.parent.mkdir()
     replies = {pin["ref"]: image_report(pin).decode() for pin in image_module.pinned_images(lock)}
     from datetime import datetime, timezone
+    replies["--download-db-only"] = ""
     replies["json"] = json.dumps({"Version": "0.77.0", "VulnerabilityDB": {
         "Version": 2, "UpdatedAt": datetime.now(timezone.utc).isoformat()}})
     if offline is not None:
@@ -490,10 +491,14 @@ def test_runtime_inventory_is_bound_to_built_image(tmp_path, state):
     root = fixture_root(tmp_path)
     binary = install_test_scanner(root)
     image_id = "sha256:" + "a" * 64
-    inventory = {"bomFormat": "CycloneDX", "metadata": {"component": {
+    inventory = {"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "metadata": {"component": {
         "name": image_id if state != "wrong-image" else "other", "type": "container"}},
         "components": [] if state == "empty" else [{"name": "python", "type": "library"}]}
-    binary.write_text(f"#!/bin/sh\necho '{json.dumps(inventory)}'\n")
+    raw = json.loads(json.dumps(inventory))
+    raw["metadata"]["component"]["externalReferences"] = [{"url": "https://example.invalid"}]
+    if raw["components"]:
+        raw["components"][0]["properties"] = [{"name": "location", "value": "/local/path"}]
+    binary.write_text(f"#!/bin/sh\necho '{json.dumps(raw)}'\n")
     lock = root / "security/tools.lock.json"
     tools = json.loads(lock.read_text())
     tools["trivy"]["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()

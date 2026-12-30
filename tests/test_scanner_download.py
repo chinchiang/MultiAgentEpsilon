@@ -229,6 +229,6 @@ def test_missing_trivy_binary_is_refused(tmp_path):
 def test_installation_is_atomic_and_executable(tmp_path):
     binary = tmp_path / "gitleaks"
     binary.write_bytes(b"old")
-    bootstrap.install_scanner(binary, EXECUTABLE)
+    bootstrap.install_verified_file(binary, EXECUTABLE)
     assert binary.read_bytes() == EXECUTABLE and os.access(binary, os.X_OK)
     assert [p.name for p in tmp_path.iterdir()] == ["gitleaks"]

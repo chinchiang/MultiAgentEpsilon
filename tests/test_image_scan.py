@@ -130,7 +130,14 @@ def test_partial_or_wrong_scanner_report_never_completes(tmp_path, raw):
         def runner(pin):
             try:
                 data = json.loads(report(pin))
-                data.update(images.strict_json(raw))
+                fragment = images.strict_json(raw)
+                if b"Vulnerabilities" in raw:
+                    target = data["Results"][0]
+                    target.update(fragment["Results"][0])
+                    for item in target["Vulnerabilities"]:
+                        item.update(PkgName="lib", InstalledVersion="1")
+                else:
+                    data.update(fragment)
                 return json.dumps(data).encode()
             except ValueError:
                 return raw
@@ -153,8 +160,9 @@ def test_scanner_list_boundaries_are_inclusive(tmp_path):
     assert len(images.scan(lock, database=database, runner=lambda pin: many(pin, limit), now=NOW)["findings"]) == 2 * limit
     with pytest.raises(ImageScanError):
         images.scan(lock, database=database, runner=lambda pin: many(pin, limit + 1), now=NOW)
-    with pytest.raises(ImageScanError):
-        images.scan(lock, database=database, runner=lambda pin: report(pin, *(("X", "HIGH"),) * 2))
+    pin = images.pinned_images(lock)[0]
+    with pytest.raises(ImageScanError, match="^duplicate vulnerability$"):
+        images.findings_for(pin, json.loads(report(pin, *(("X", "HIGH"),) * 2)))
 
 
 @pytest.mark.parametrize("change", ["empty", "missing", "name", "digest", "language-only"])
@@ -346,3 +354,35 @@ def test_trivy_report_size_boundary_is_inclusive(tmp_path, monkeypatch):
     monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw) - 1)
     with pytest.raises(ImageScanError, match="^report limit$"):
         images.trivy_report(binary, "example@sha256:" + "c" * 64)
+
+
+def test_scanner_database_change_invalidates_coverage(tmp_path, monkeypatch):
+    directory = tmp_path / "security"
+    directory.mkdir()
+    pins = images.pinned_images(lockfile(directory))
+    binary = tmp_path / ".tools/trivy"
+    binary.parent.mkdir()
+    binary.write_bytes(b"fixture")
+    lock = directory / "tools.lock.json"
+    import hashlib
+    tools = json.loads(lock.read_text())
+    tools["trivy"] = {"binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    lock.write_text(json.dumps(tools))
+    versions = iter(["0.77.0", "9.9.9", "0.77.0"])
+    commands = []
+
+    def output(command, *args, **kwargs):
+        if command[1] == "version":
+            return json.dumps({"Version": next(versions), "VulnerabilityDB": {
+                "Version": 2, "UpdatedAt": NOW.isoformat()}}).encode()
+        commands.append(command)
+        if command[-1] == "--download-db-only":
+            return b""
+        return report(next(pin for pin in pins if pin["ref"] == command[-1]))
+
+    monkeypatch.setattr(images, "bounded_output", output)
+    with pytest.raises(ImageScanError, match="incomplete image coverage") as error:
+        images.scan_pinned_images(tmp_path)
+    assert commands[0][-1] == "--download-db-only"
+    assert len(commands) == 3 and all("--skip-db-update" in cmd for cmd in commands[1:])
+    assert error.value.evidence["queries"][0]["error_type"] == "ImageCoverageError"

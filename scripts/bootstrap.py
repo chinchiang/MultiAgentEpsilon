@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
+from security_harness.runtime_images import APK_LIMIT, apk_files, verified_apk
 from security_harness.preflight import parse_lock, verify
 from security_harness.dependencies import DependencyError, scan as dependency_scan
 from security_harness.image_scan import pinned_images as image_pins
@@ -147,17 +148,26 @@ Execute the pinned scanner and check its version string; refuse on mismatch."""
         raise ScannerIntegrity("Trivy scanner version mismatch")
 
 
-def install_scanner(binary, data):
-    """以暫存檔加 os.replace 原子安裝掃描器。 / Install the scanner atomically through a temporary file and os.replace."""
-    fd, temporary = tempfile.mkstemp(dir=binary.parent, prefix=".gitleaks-")
+def install_verified_file(binary, data, mode=0o755):
+    """以暫存檔加 os.replace 原子安裝已驗證檔案。 / Install a verified file atomically through a temporary file and os.replace."""
+    fd, temporary = tempfile.mkstemp(dir=binary.parent, prefix=".verified-")
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.chmod(temporary, 0o755)
+        os.chmod(temporary, mode)
         os.replace(temporary, binary)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def stage_apks(tools):
+    dest = ROOT / ".state/apk"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, digest in apk_files(tools).items():
+        url = "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/" + name
+        data = download(url, "Alpine", APK_LIMIT, 30)
+        install_verified_file(dest / name, verified_apk(data, digest), mode=0o600)
 
 
 def verify_build_lock(lock, policy):
@@ -222,13 +232,13 @@ def install(audit):
     if (binary.is_symlink() or not binary.is_file()
             or hashlib.sha256(binary.read_bytes()).hexdigest() != scanner["binary_sha256"]):
         binary.unlink(missing_ok=True)
-        install_scanner(binary, fetch_scanner(scanner))
+        install_verified_file(binary, fetch_scanner(scanner))
     trivy = tools["trivy"]
     trivy_binary = ROOT / ".tools/trivy"
     if (trivy_binary.is_symlink() or not trivy_binary.is_file()
             or hashlib.sha256(trivy_binary.read_bytes()).hexdigest() != trivy["binary_sha256"]):
         trivy_binary.unlink(missing_ok=True)
-        install_scanner(trivy_binary, fetch_trivy(trivy))
+        install_verified_file(trivy_binary, fetch_trivy(trivy))
     check_trivy_version(trivy_binary, trivy["version"])
     print(f"Trivy {trivy['version']} verified", flush=True)
     from security_harness.secrets import scan
@@ -252,6 +262,7 @@ def install(audit):
     subprocess.run(base + ["download", "--only-binary=:all:", "--no-deps", "--require-hashes",
                           "--index-url", "https://pypi.org/simple", "-r", str(ROOT / "requirements.lock"),
                           "--dest", str(wheels)], check=True, env=env)
+    stage_apks(tools)
     download_runtime_wheels(base, env)
     subprocess.run(base + ["install", "--no-index", "--find-links", str(wheels), "--only-binary=:all:",
                           "--no-deps", "--require-hashes", "-r", str(ROOT / "requirements.lock")], check=True, env=env)

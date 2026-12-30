@@ -30,5 +30,12 @@
     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.37.10.zip",
     "archive_sha256": "1aaed142cb63294e41ef70431fe9c602dbb869f8a21b6b8fc9d5ffd53b5c9235",
     "pgp_fingerprint": "FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
+  },
+  "alpine": {
+    "busybox-1.38.0-r13.apk": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+    "busybox-binsh-1.38.0-r13.apk": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+    "krb5-libs-1.22.5-r0.apk": "983c76541fd9f466a2c37685e3b0c6214c5646284cfbfcb66a02e149ea87875b",
+    "sqlite-libs-3.54.1-r1.apk": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+    "ssl_client-1.38.0-r13.apk": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f"
   }
 }
