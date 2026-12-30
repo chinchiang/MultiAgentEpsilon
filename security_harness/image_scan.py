@@ -1,4 +1,5 @@
 """容器映像 pin 清冊與弱點證據；掃描器缺席或報告不完整時一律阻擋。
+清冊只列宣告的映像，所有弱點（含未知嚴重度）都阻擋。
 
 Container image pin inventory and vulnerability evidence; a missing scanner or
 an incomplete report always blocks.
@@ -10,30 +11,31 @@ severity, which is never treated as low risk.
 from __future__ import annotations
 
 import hashlib
-import json
-import math
 import re
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .processes import docker_environment
+from .processes import docker_environment, bounded_output
+from .dependencies import encoded, strict_json as decode, DependencyError
 from .results import digest_file, read_regular
 
-IMAGE_EVIDENCE_VERSION = 1
+IMAGE_EVIDENCE_VERSION = 2
 IMAGE_EVIDENCE_SOURCE = "local image scanner report"
 # tools.lock 中宣告受測映像的鍵；掃描器封存等其他鍵不是受測映像。 / Keys in tools.lock that declare the images
 # under test; other keys such as scanner archives are not images under test.
 EXPECTED_IMAGES = ("python_runtime", "postgres")
 MAX_IMAGES = 8
 MAX_TARGETS = 64
-MAX_VULNERABILITIES = 256
+MAX_VULNERABILITIES = 4096
 # 完整弱點 JSON 可達數 MB；證據只保存解析後的發現清單，原始報告不進報告檔。 / A full vulnerability report can
 # reach several megabytes; evidence keeps only the parsed finding list, never the raw report.
 MAX_REPORT_BYTES = 32 * 1024 * 1024
-# 單一映像的掃描期限（含首次的弱點資料庫下載）；外層子程序逾時略大於此值。 / The scan deadline for one image
-# (including a first-time vulnerability database download); the outer subprocess timeout is just beyond it.
-SCAN_SECONDS = 600
+# 單一映像的掃描期限不含弱點庫更新，外層子程序逾時略大於此值。 / The scan deadline for one image
+# excluding database refresh; the outer subprocess timeout is just beyond it.
+REFRESH_SECONDS = 90
+VERSION_SECONDS = 15
+SCAN_SECONDS = 105
+PROCESS_SECONDS = SCAN_SECONDS + 15
 # 只接受名稱:標籤@雜湊；沒有 digest 的可變標籤一律拒絕。 / Only name:tag@digest is accepted; a mutable tag
 # without a digest is always refused.
 REF = re.compile(r"([a-z0-9]+(?:[._-][a-z0-9]+)*):([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})@sha256:([0-9a-f]{64})")
@@ -47,26 +49,35 @@ class ImageScanError(ValueError):
         self.evidence = evidence
 
 
-def encoded(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
-
-
 def strict_json(raw):
-    def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ImageScanError("duplicate JSON key")
-            result[key] = value
-        return result
-    def constant(_):
-        raise ImageScanError("nonfinite JSON")
-    def finite(value):
-        parsed = float(value)
-        if not math.isfinite(parsed):
-            raise ImageScanError("nonfinite JSON")
-        return parsed
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=constant, parse_float=finite)
+    try:
+        return decode(raw)
+    except DependencyError as exc:
+        raise ImageScanError(str(exc)) from exc
+
+
+class ImageIdentityError(ImageScanError):
+    pass
+
+
+class ImageCoverageError(ImageScanError):
+    pass
+
+
+class ImageDatabaseChanged(ImageCoverageError):
+    pass
+
+
+class ImageDuplicateError(ImageScanError):
+    pass
+
+
+class ImageLimitError(ImageScanError):
+    pass
+
+
+class ScannerProcessError(ImageScanError):
+    pass
 
 
 def parse_image_ref(ref):
@@ -127,20 +138,26 @@ def findings_for(pin, report):
 
 Take one image's vulnerabilities from a scanner report; unknown severity is
 still a finding."""
-    if not isinstance(report, dict) or not isinstance(report.get("Results"), list):
-        raise ImageScanError("invalid scanner report")
-    targets = report["Results"]
-    if len(targets) > MAX_TARGETS:
-        raise ImageScanError("invalid scanner report")
+    expected = pin["name"] + "@sha256:" + pin["digest"]
+    metadata = report.get("Metadata") if isinstance(report, dict) else None
+    digests = metadata.get("RepoDigests") if isinstance(metadata, dict) else None
+    if (not isinstance(digests, list) or expected not in digests
+            or report.get("ArtifactName") != pin["ref"] or report.get("ArtifactType") != "container_image"
+            or report.get("SchemaVersion") != 2):
+        raise ImageIdentityError("image mismatch")
+    targets = report.get("Results")
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= MAX_TARGETS
+            or not any(isinstance(t, dict) and t.get("Class") == "os-pkgs" for t in targets)):
+        raise ImageCoverageError("missing image coverage")
     findings, seen = [], set()
     for entry in targets:
-        if not isinstance(entry, dict):
-            raise ImageScanError("invalid scanner report")
-        vulnerabilities = entry.get("Vulnerabilities")
-        if vulnerabilities is None:
-            continue
-        if not isinstance(vulnerabilities, list) or len(vulnerabilities) > MAX_VULNERABILITIES:
-            raise ImageScanError("invalid vulnerability list")
+        if (not isinstance(entry, dict) or entry.get("Class") not in ("os-pkgs", "lang-pkgs")
+                or not isinstance(entry.get("Target"), str) or not entry["Target"].strip()):
+            raise ImageCoverageError("invalid scanner report")
+        target = hashlib.sha256(entry["Target"].encode()).hexdigest()
+        vulnerabilities = entry.get("Vulnerabilities", [])
+        if not isinstance(vulnerabilities, list) or len(findings) + len(vulnerabilities) > MAX_VULNERABILITIES:
+            raise ImageLimitError("invalid vulnerability list")
         for item in vulnerabilities:
             if not isinstance(item, dict):
                 raise ImageScanError("invalid vulnerability")
@@ -150,36 +167,89 @@ still a finding."""
             severity = item.get("Severity", "UNKNOWN")
             if severity not in SEVERITIES:
                 raise ImageScanError("invalid vulnerability severity")
-            if (pin["key"], advisory) in seen:
-                raise ImageScanError("duplicate vulnerability")
-            seen.add((pin["key"], advisory))
-            findings.append({"image": pin["key"], "ref": pin["ref"],
+            package, version = item.get("PkgName"), item.get("InstalledVersion")
+            if not all(isinstance(v, str) and v.strip() and len(v) <= 512 for v in (package, version)):
+                raise ImageScanError("invalid package")
+            # 只記錄套件與版本的聯合摘要。 / Bind package and version without storing their raw values.
+            identity = hashlib.sha256(encoded([package, version])).hexdigest()
+            key = (target, identity, advisory)
+            if key in seen:
+                raise ImageDuplicateError("duplicate vulnerability")
+            seen.add(key)
+            findings.append({"image": pin["key"], "ref": pin["ref"], "target_sha256": target,
+                             "package_sha256": identity,
                              "vulnerability_id": advisory, "severity": severity})
-    return sorted(findings, key=lambda f: (f["image"], f["vulnerability_id"]))
+    return sorted(findings, key=encoded)
 
 
-def trivy_report(binary, ref, timeout=SCAN_SECONDS + 60):
+def summary(rows):
+    return {"vulnerability_ids": sorted({r["vulnerability_id"] for r in rows}),
+            "findings_sha256": hashlib.sha256(encoded(rows)).hexdigest()}
+
+
+def verified_scanner(root):
+    binary = root / ".tools/trivy"
+    pin = strict_json(read_regular(root / "security/tools.lock.json", 1024**2))["trivy"]
+    if digest_file(binary) != pin["binary_sha256"]:
+        raise ImageIdentityError("scanner digest mismatch")
+    return binary
+
+
+def check_database(identity, now):
+    if (not isinstance(identity, dict) or identity.get("schema") != 2
+            or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", identity.get("scanner", ""))
+            or not 0 <= (now - datetime.fromisoformat(identity["updated_at"])).total_seconds() <= 48 * 3600):
+        raise ImageCoverageError("invalid or stale scanner database")
+
+
+def database_identity(binary, now=None):
+    """查核本機弱點庫更新時間。 / Check the local vulnerability database timestamp."""
+    info = strict_json(bounded_output([str(binary), "version", "--format", "json"], b"",
+                                      timeout=VERSION_SECONDS, env=docker_environment()))
+    db = info["VulnerabilityDB"]
+    identity = {"scanner": info["Version"], "schema": db["Version"], "updated_at": db["UpdatedAt"]}
+    check_database(identity, now or datetime.now(timezone.utc))
+    return identity
+
+
+def trivy_report(binary, ref, timeout=PROCESS_SECONDS):
     """以固定掃描器掃描本機 daemon 的單一映像；只讀 daemon，不向外拉取。
 
 Scan one local-daemon image with the pinned scanner; daemon reads only,
 never a remote pull."""
     command = [str(binary), "image", "--image-src", "docker", "--scanners", "vuln",
-               "--severity", ",".join(SEVERITIES), "--format", "json",
-               "--no-progress", "--skip-version-check", "--timeout", "9m", ref]
+               "--skip-db-update", "--severity", ",".join(SEVERITIES), "--format", "json",
+               "--no-progress", "--skip-version-check", "--timeout", f"{SCAN_SECONDS}s", ref]
     try:
-        completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, timeout=timeout, check=False,
-                                   env=docker_environment())
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ImageScanError("scanner unavailable") from exc
-    if completed.returncode != 0:
-        raise ImageScanError("scanner failed")
-    if len(completed.stdout) > MAX_REPORT_BYTES:
-        raise ImageScanError("report limit")
-    return completed.stdout
+        return bounded_output(command, b"", timeout=timeout, limit=MAX_REPORT_BYTES, env=docker_environment())
+    except (OSError, TimeoutError) as exc:
+        raise ScannerProcessError("scanner unavailable") from exc
+    except RuntimeError as exc:
+        raise ScannerProcessError("scanner failed") from exc
+    except ValueError as exc:
+        raise ImageLimitError("report limit") from exc
 
 
-def scan(lock, runner=None, now=None):
+def scan_pinned_images(root):
+    """核對工具身分並取得含弱點庫版本的證據。 / Verify the tool and bind database metadata to the scan."""
+    binary = verified_scanner(root)
+    lock = root / "security/tools.lock.json"
+    bounded_output([str(binary), "image", "--skip-version-check", "--no-progress", "--download-db-only"],
+                   b"", timeout=REFRESH_SECONDS, env=docker_environment())
+    initial = database_identity(binary)
+    if initial["scanner"] != strict_json(read_regular(lock, 1024**2))["trivy"]["version"]:
+        raise ImageIdentityError("scanner version mismatch")
+
+    def run(pin):
+        raw = trivy_report(binary, pin["ref"])
+        if database_identity(binary) != initial:
+            raise ImageDatabaseChanged("scanner database changed")
+        return raw
+
+    return scan(lock, runner=run, database=lambda: initial)
+
+
+def scan(lock, runner=None, now=None, *, database=None):
     """掃描 tools.lock 宣告的映像；掃描器缺席或查詢失敗時不回傳乾淨結果。
 
 Scan the images tools.lock declares; a missing scanner or a failed query
@@ -201,7 +271,7 @@ never returns a clean result."""
             observed = findings_for(pin, strict_json(raw))
             findings.extend(observed)
             item.update(status="SUCCESS", report_sha256=hashlib.sha256(raw).hexdigest(),
-                        vulnerability_ids=[f["vulnerability_id"] for f in observed])
+                        **summary(observed))
         except Exception as exc:
             incomplete = True
             item.update(status="ERROR", error_type=type(exc).__name__)
@@ -218,6 +288,10 @@ never returns a clean result."""
                                 "absence of reported vulnerabilities is not proof of safety"]}
     if incomplete:
         raise ImageScanError("incomplete image coverage", evidence)
+    if database is None:
+        raise ImageCoverageError("missing scanner database")
+    evidence["database"] = database()
+    check_database(evidence["database"], datetime.fromisoformat(evidence["scanned_at"]))
     return evidence
 
 
@@ -247,6 +321,7 @@ any mismatch blocks."""
     age = (now - datetime.fromisoformat(evidence["scanned_at"])).total_seconds()
     if not 0 <= age <= max_age:
         raise ImageScanError("stale scan")
+    check_database(evidence.get("database"), datetime.fromisoformat(evidence["scanned_at"]))
     expected = {(p["key"], p["ref"]) for p in declared}
     queries = evidence["queries"]
     if (not isinstance(queries, list) or len(queries) != len(pins) or len(expected) != len(pins)
@@ -255,20 +330,29 @@ any mismatch blocks."""
                    or not isinstance(q.get("vulnerability_ids"), list)
                    or len(set(q["vulnerability_ids"])) != len(q["vulnerability_ids"]) for q in queries)):
         raise ImageScanError("incomplete image coverage")
-    expected_findings = {(q["name"], q["ref"], vid) for q in queries for vid in q["vulnerability_ids"]}
     observed = evidence["findings"]
-    if not isinstance(observed, list):
+    if not isinstance(observed, list) or len(observed) > len(pins) * MAX_VULNERABILITIES:
         raise ImageScanError("finding summary mismatch")
+    groups = {pair: [] for pair in expected}
     checked = set()
     for item in observed:
-        if not isinstance(item, dict):
-            raise ImageScanError("finding summary mismatch")
+        if not isinstance(item, dict) or set(item) != {
+                "image", "ref", "target_sha256", "package_sha256", "vulnerability_id", "severity"}:
+            raise ImageScanError("invalid finding")
+        pair = (item.get("image"), item.get("ref"))
         advisory = item.get("vulnerability_id")
-        if not isinstance(advisory, str) or not VULN_ID.fullmatch(advisory):
-            raise ImageScanError("invalid vulnerability identifier")
-        if item.get("severity") not in SEVERITIES:
-            raise ImageScanError("invalid vulnerability severity")
-        checked.add((item.get("image"), item.get("ref"), advisory))
-    if checked != expected_findings or len(checked) != len(observed):
-        raise ImageScanError("finding summary mismatch")
+        if (pair not in groups or not isinstance(advisory, str) or not VULN_ID.fullmatch(advisory)
+                or item.get("severity") not in SEVERITIES
+                or not all(isinstance(item[k], str) and re.fullmatch("[0-9a-f]{64}", item[k])
+                           for k in ("target_sha256", "package_sha256"))):
+            raise ImageScanError("invalid finding")
+        key = (pair, item["target_sha256"], item["package_sha256"], advisory)
+        if key in checked:
+            raise ImageScanError("duplicate finding")
+        checked.add(key)
+        groups[pair].append(item)
+    for query in queries:
+        rows = groups[query["name"], query["ref"]]
+        if len(rows) > MAX_VULNERABILITIES or any(query.get(k) != v for k, v in summary(rows).items()):
+            raise ImageScanError("finding summary mismatch")
     return len(observed)
