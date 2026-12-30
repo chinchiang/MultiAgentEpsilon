@@ -891,3 +891,20 @@ def test_run_attempt_and_final_steps_are_refused_by_their_own_checks(bundle, att
     else: jobs["trusted-security-pilot"]["steps"][0]["conclusion"] = "failure"
     with pytest.raises(publisher.Denied, match=f"^{code}$"):
         publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("variant", ["fixed", "vulnerable"])
+@pytest.mark.parametrize("field", ["scanner", "updated_at"])
+def test_publication_requires_matching_scan_database(bundle, variant, field):
+    def change(data):
+        records = {r["gate"]: r for r in data["records"]}
+        database = records["G1"]["images"]["database"]
+        database[field] = ("0.78.0" if field == "scanner" else
+                           (bundle["now"] - timedelta(minutes=1)).isoformat())
+
+    path = next(p for p, raw in bundle["files"].items()
+                if p.endswith("/report.json") and json.loads(raw)["variant"] == variant)
+    mutate_json(bundle, path, change)
+    code = "IMAGE_DATABASE_CHANGED"
+    with pytest.raises(publisher.Denied, match=f"^{code}$"):
+        publisher.validate_bundle(**bundle)

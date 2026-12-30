@@ -196,6 +196,11 @@ Artifact-only contract, shared by the publisher and the CI self-check.
                 run_id=negative["run_id"])["decision"] == "ALLOW", "NEGATIVE_GATES")
     negative_scan = next(r for r in normalized if r["gate"] == "G2")
     need(negative_scan["evidence"]["coverage"].get("history_head") == settings["evaluator_sha"], "NEGATIVE_HISTORY")
+    # 兩輪須使用同一版弱點庫。
+    # Both runs must share the same scanner database version.
+    fixed_g1 = next(r for r in report["records"] if r["gate"] == "G1")
+    negative_g1 = next(r for r in normalized if r["gate"] == "G1")
+    need(fixed_g1["images"]["database"] == negative_g1["images"]["database"], "IMAGE_DATABASE_CHANGED")
     return counts["tests"]
 
 
