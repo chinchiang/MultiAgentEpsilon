@@ -16,7 +16,7 @@ flowchart TB
     Contract -->|"否 / No"| Failed
     Success --> Cleanup["always 清理與上傳 evaluator 證據<br/>Always cleanup and upload audit artifacts"]
     Failed --> Cleanup
-    Cleanup --> Ready{"評估與清理成功？<br/>Evaluation and cleanup successful?"}
+    Cleanup --> Ready{"評估、清理與證據上傳成功？<br/>Evaluation, cleanup and upload successful?"}
     Ready -->|"是 / Yes"| Sign["全新 runner 只簽署 ZIP 摘要<br/>Fresh runner signs the ZIP digest only"]
     Ready -->|"否 / No"| Block["BLOCK／簽署不執行<br/>No signature for failed evaluation"]
     Sign --> Final{"評估、簽章與突變都是 success？<br/>Evaluation, signing and mutation all successful?"}

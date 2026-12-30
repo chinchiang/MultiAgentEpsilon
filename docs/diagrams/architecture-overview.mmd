@@ -27,7 +27,7 @@ flowchart TB
     Evidence --> Final
     Signed --> Final["評估、簽章與突變全成功才放行<br/>Evaluation, signing and mutation all successful"]
     Mutation --> Final
-    Final --> Rules["main 規則啟用／無 bypass<br/>Active rules; shared Actions source"]
+    Final --> Rules["main 規則啟用、無繞過、共用 Actions 來源<br/>Active rules, no bypass, shared Actions source"]
     Signed -.-> Publisher["專用發布器程式已備妥，尚未部署<br/>Dedicated publisher prepared, not deployed"]
     Publisher -.->|"待綁定專用 App<br/>Dedicated source binding pending"| Rules
     classDef pending fill:#fff4dc,stroke:#a67822,stroke-dasharray:5 5;
