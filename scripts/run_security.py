@@ -21,7 +21,7 @@ from security_harness.results import (decide, required_gate_kinds, subject_diges
 from security_harness.preflight import verify
 from security_harness.dependencies import scan as dependency_scan
 from security_harness.image_scan import ImageScanError, pinned_images as image_pins
-from security_harness.image_scan import scan as image_scan, trivy_report
+from security_harness.image_scan import scan_pinned_images
 from security_harness.secrets import scan
 from security_harness.scope import validate_roe
 
@@ -127,9 +127,7 @@ def main(audit, defer_final=False):
             sca = dependency_scan(candidate / "requirements.lock")
             write_json(audit.output / "sbom.cdx.json", sca["sbom"])
             pins = image_pins(ROOT / "security/tools.lock.json")
-            scanner = ROOT / ".tools/trivy"
-            images = image_scan(ROOT / "security/tools.lock.json",
-                                runner=lambda pin: trivy_report(scanner, pin["ref"]))
+            images = scan_pinned_images(ROOT)
             write_json(audit.output / "sbom-images.cdx.json", images["sbom"])
             audit.add("G1", "COMPLETED", "scan", len(packages), len(sca["findings"]) + len(images["findings"]),
                       "registry/hash/age/wheel, exact-version OSV and image digest/vulnerability checks",

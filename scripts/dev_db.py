@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
+from security_harness.results import DATABASE_TMPFS, DATABASE_USER
 from security_harness.processes import docker_command, docker_environment
 
 STATE = ROOT / ".state/db.json"
@@ -81,11 +82,11 @@ def start():
     try:
         docker("run", "--detach", "--name", NAME, "--label", LABEL,
                "--network", NETWORK, "--publish", "127.0.0.1:55432:5432",
-               "--user", "999:999", "--read-only", "--cap-drop=ALL",
+               "--user", DATABASE_USER, "--read-only", "--cap-drop=ALL",
                "--security-opt=no-new-privileges", "--cpus=1", "--memory=512m", "--pids-limit=128",
-               "--tmpfs", "/var/lib/postgresql/data:rw,uid=999,gid=999,size=256m",
-               "--tmpfs", "/var/run/postgresql:rw,uid=999,gid=999",
-               "--tmpfs", "/tmp:rw,uid=999,gid=999", "--env-file", str(env_file), image)
+               "--tmpfs", f"/var/lib/postgresql/data:{DATABASE_TMPFS},size=256m",
+               "--tmpfs", f"/var/run/postgresql:{DATABASE_TMPFS}",
+               "--tmpfs", f"/tmp:{DATABASE_TMPFS}", "--env-file", str(env_file), image)
         fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump({"dsn": f"postgresql://epsilon:{password}@127.0.0.1:55432/epsilon_fixture"}, f)

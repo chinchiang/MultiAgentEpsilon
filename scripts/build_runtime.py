@@ -15,9 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from security_harness.audit import AuditRun
-from security_harness.preflight import canonical
+from security_harness.preflight import canonical, parse_lock
 from security_harness.processes import docker_command, docker_environment
-from security_harness.results import write_json
+from security_harness.results import write_json, digest_file
+from security_harness.image_scan import runtime_sbom
 
 # 只供 evaluator 測試使用，不進入候選 runtime 映像。 / Evaluator test tooling only; kept out of the candidate runtime image.
 TEST_ONLY = frozenset({'pytest', 'iniconfig', 'packaging', 'pluggy', 'pygments'})
@@ -43,6 +44,16 @@ Drop test-only tooling from the approved lock, keeping every other pin and hash 
     return '\n'.join(kept) + '\n', sorted(dropped)
 
 
+def verify_runtime_inventory(inventory, expected):
+    """要求建置後的 Python 套件與執行用 lock 逐項相符。
+
+Require an exact match between the final Python inventory and the runtime lock."""
+    installed = [(canonical(row["name"]), row["version"]) for row in inventory["components"]
+                 if row.get("purl", "").startswith("pkg:pypi/")]
+    if not installed or sorted(installed) != sorted(expected):
+        raise ValueError("runtime package inventory mismatch")
+
+
 def build(audit):
     audit.stage("runtime-build")
     image = json.loads((ROOT / 'security/tools.lock.json').read_text())['python_runtime']['image']
@@ -50,13 +61,17 @@ def build(audit):
         context = Path(directory)
         runtime_lock, excluded = runtime_requirements((ROOT / 'requirements.lock').read_text())
         (context / 'requirements.lock').write_text(runtime_lock)
+        expected = [(r['name'], r['version']) for r in parse_lock(context / 'requirements.lock')]
         shutil.copyfile(ROOT / 'security/runtime/server.py', context / 'server.py')
         shutil.copyfile(ROOT / 'security/runtime/request.py', context / 'request.py')
-        shutil.copytree(ROOT / '.state/wheels', context / 'wheels')
+        shutil.copytree(ROOT / '.state/runtime-wheels', context / 'wheels')
+        shutil.copyfile(ROOT / 'requirements-build.lock', context / 'requirements-build.lock')
         (context / 'Dockerfile').write_text(f'''FROM {image}
 COPY wheels /wheels
+COPY requirements-build.lock /requirements-build.lock
+RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements-build.lock
 COPY requirements.lock /requirements.lock
-RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements.lock && python -m pip --isolated check && rm -rf /wheels /requirements.lock
+RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements.lock && python -m pip --isolated check && python -m pip --isolated uninstall --yes --root-user-action=ignore pip && rm -rf /usr/local/lib/python3.12/ensurepip /wheels /requirements.lock /requirements-build.lock
 COPY server.py /opt/epsilon/server.py
 COPY request.py /opt/epsilon/request.py
 RUN chmod 0755 /opt/epsilon && chmod 0444 /opt/epsilon/server.py /opt/epsilon/request.py
@@ -69,9 +84,15 @@ ENTRYPOINT ["python", "-I", "/opt/epsilon/server.py"]
                        check=True, env=env, timeout=600)
     image_id = subprocess.check_output(docker_command('image', 'inspect', 'epsilon-trusted-runtime:local', '--format', '{{.Id}}'),
                                        text=True, env=docker_environment(), timeout=30).strip()
+    inventory = audit.output / 'sbom-runtime.cdx.json'
+    observed = runtime_sbom(ROOT, image_id)
+    verify_runtime_inventory(observed, expected)
+    write_json(inventory, observed)
+    audit.data['runtime_sbom_sha256'] = digest_file(inventory)
     write_json(ROOT / '.state/runtime-image.json', {'image_id': image_id, 'base_image': image,
         'lock_sha256': hashlib.sha256((ROOT / 'requirements.lock').read_bytes()).hexdigest(),
         'excluded_test_packages': excluded,
+        'build_lock_sha256': digest_file(ROOT / 'requirements-build.lock'),
         'builder_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         'request_sha256': hashlib.sha256((ROOT / 'security/runtime/request.py').read_bytes()).hexdigest(),
         'server_sha256': hashlib.sha256((ROOT / 'security/runtime/server.py').read_bytes()).hexdigest()})

@@ -152,7 +152,9 @@ ISOLATION_CHECKS = ("cap_drop", "cpus", "devices", "image", "memory", "mounts", 
                     "no_new_privileges", "nofile", "not_started", "pids", "privileged", "readonly_root", "runtime",
                     "tmpfs", "user")
 # 候選與資料庫容器的執行身分。 / The users the candidate and database containers run as.
-CANDIDATE_USER, DATABASE_USER = "10001:10001", "999:999"
+DATABASE_ID = 70
+CANDIDATE_USER, DATABASE_USER = "10001:10001", f"{DATABASE_ID}:{DATABASE_ID}"
+DATABASE_TMPFS = f"rw,uid={DATABASE_ID},gid={DATABASE_ID}"
 
 
 def validate_isolation(evidence: dict) -> None:

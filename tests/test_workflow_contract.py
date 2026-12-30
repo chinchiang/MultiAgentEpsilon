@@ -227,3 +227,12 @@ def test_only_the_split_cache_actions_are_used():
     assert WORKFLOW.count("            trusted/.tools/gitleaks\n") == 4
     assert WORKFLOW.count("            trusted/.tools/trivy\n") == 4
     assert WORKFLOW.count("uses: actions/cache/") == 4
+
+
+def test_image_scan_deadlines_fit_inside_security_runs_and_job():
+    import json
+    from security_harness.image_scan import EXPECTED_IMAGES, PROCESS_SECONDS
+    roe = json.loads((Path(__file__).resolve().parents[1] / "security/roe.json").read_text())
+    assert len(EXPECTED_IMAGES) * PROCESS_SECONDS + roe["max_seconds"] < roe["max_total_seconds"]
+    minutes = int(re.search(r"timeout-minutes: (\d+)", WORKFLOW).group(1))
+    assert minutes * 60 >= 2 * roe["max_total_seconds"] + 25 * 60

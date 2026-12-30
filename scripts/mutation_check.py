@@ -383,7 +383,7 @@ def run(root, output):
                     dest = snapshot / path.relative_to(root)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(path.read_bytes())
-        for name in ('requirements.lock', 'requirements-test.lock', 'pyproject.toml'):
+        for name in ('requirements.lock', 'requirements-build.lock', 'requirements-test.lock', 'pyproject.toml'):
             (snapshot / name).write_bytes((root / name).read_bytes())
         manifest = {p.relative_to(snapshot).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                     for p in snapshot.rglob('*') if p.is_file()}

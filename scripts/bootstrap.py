@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
-from security_harness.preflight import verify
+from security_harness.preflight import parse_lock, verify
 from security_harness.dependencies import DependencyError, scan as dependency_scan
 from security_harness.image_scan import pinned_images as image_pins
 from security_harness.audit import AuditRun
@@ -67,30 +67,30 @@ A network error worth retrying at the same source: connection, timeout, truncate
     return isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead))
 
 
-def download(url):
+def download(url, label, limit, timeout):
     """分段讀取來源內容並限制大小。 / Read a source in chunks within the size limit."""
     body = bytearray()
-    with urllib.request.urlopen(url, timeout=45) as response:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
         while chunk := response.read(1024 * 1024):
             body += chunk
-            if len(body) > SCANNER_LIMIT:
-                raise ScannerIntegrity(f"scanner archive exceeds size limit: {url}")
+            if len(body) > limit:
+                raise ScannerIntegrity(f"{label} archive exceeds size limit: {url}")
     return bytes(body)
 
 
-def extract(body, url):
-    """取出壓縮檔內的 gitleaks；只接受一般檔案。 / Take gitleaks out of the archive, accepting only a regular file."""
+def extract(body, url, name, limit):
+    """取出壓縮檔內的掃描器；只接受一般檔案。 / Take the scanner out of the archive, accepting only a regular file."""
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            member = archive.getmember("gitleaks")
-            if not member.isfile() or member.size > SCANNER_LIMIT:
-                raise ScannerIntegrity(f"Gitleaks archive member is not a regular file: {url}")
+            member = archive.getmember(name.lower())
+            if not member.isfile() or member.size > limit:
+                raise ScannerIntegrity(f"{name} archive member is not a regular file: {url}")
             return archive.extractfile(member).read()
     except (tarfile.TarError, KeyError, EOFError, OSError) as exc:
-        raise ScannerIntegrity(f"unreadable Gitleaks archive: {url}") from exc
+        raise ScannerIntegrity(f"unreadable {name} archive: {url}") from exc
 
 
-def fetch_scanner(scanner):
+def fetch_verified(scanner, name, archive_limit, member_limit, timeout):
     """依序從來源取得並驗證掃描器。網路錯誤在同一來源有界重試；雜湊或格式錯誤改試下一個來源，不重試。
 
 Fetch and verify the scanner from its sources in order. Network errors are retried at the
@@ -99,7 +99,7 @@ Fetch and verify the scanner from its sources in order. Network errors are retri
     for url in scanner_sources(scanner):
         for attempt in range(DOWNLOAD_ATTEMPTS):
             try:
-                body = download(url)
+                body = download(url, "scanner" if name == "Gitleaks" else name, archive_limit, timeout)
             except ScannerIntegrity as exc:
                 integrity.append(str(exc))
                 break
@@ -110,15 +110,15 @@ Fetch and verify the scanner from its sources in order. Network errors are retri
                 unavailable.append(f"{url}: {type(exc).__name__}")
                 break
             if hashlib.sha256(body).hexdigest() != scanner["archive_sha256"]:
-                integrity.append(f"Gitleaks release checksum mismatch: {url}")
+                integrity.append(f"{name} release checksum mismatch: {url}")
                 break
             try:
-                data = extract(body, url)
+                data = extract(body, url, name, member_limit)
             except ScannerIntegrity as exc:
                 integrity.append(str(exc))
                 break
             if hashlib.sha256(data).hexdigest() != scanner["binary_sha256"]:
-                integrity.append(f"Gitleaks executable checksum mismatch: {url}")
+                integrity.append(f"{name} executable checksum mismatch: {url}")
                 break
             return data
     if integrity:
@@ -126,63 +126,12 @@ Fetch and verify the scanner from its sources in order. Network errors are retri
     raise ScannerUnavailable("; ".join(unavailable))
 
 
-def download_trivy(url):
-    """分段讀取映像掃描器壓縮檔並限制大小。 / Read the image scanner archive in chunks within the size limit."""
-    body = bytearray()
-    with urllib.request.urlopen(url, timeout=60) as response:
-        while chunk := response.read(1024 * 1024):
-            body += chunk
-            if len(body) > TRIVY_ARCHIVE_LIMIT:
-                raise ScannerIntegrity(f"Trivy archive exceeds size limit: {url}")
-    return bytes(body)
-
-
-def extract_trivy(body, url):
-    """取出壓縮檔內的 trivy；只接受一般檔案。 / Take trivy out of the archive, accepting only a regular file."""
-    try:
-        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            member = archive.getmember("trivy")
-            if not member.isfile() or member.size > TRIVY_MEMBER_LIMIT:
-                raise ScannerIntegrity(f"Trivy archive member is not a regular file: {url}")
-            return archive.extractfile(member).read()
-    except (tarfile.TarError, KeyError, EOFError, OSError) as exc:
-        raise ScannerIntegrity(f"unreadable Trivy archive: {url}") from exc
+def fetch_scanner(scanner):
+    return fetch_verified(scanner, "Gitleaks", SCANNER_LIMIT, SCANNER_LIMIT, 45)
 
 
 def fetch_trivy(scanner):
-    """依序從來源取得並驗證映像掃描器；重試與換源規則與 Gitleaks 相同。
-
-Fetch and verify the image scanner from its sources in order, with the same
-    retry and source rules as Gitleaks."""
-    unavailable, integrity = [], []
-    for url in scanner_sources(scanner):
-        for attempt in range(DOWNLOAD_ATTEMPTS):
-            try:
-                body = download_trivy(url)
-            except ScannerIntegrity as exc:
-                integrity.append(str(exc))
-                break
-            except Exception as exc:
-                if transient(exc) and attempt + 1 < DOWNLOAD_ATTEMPTS:
-                    time.sleep(DOWNLOAD_BACKOFF * 2 ** attempt)
-                    continue
-                unavailable.append(f"{url}: {type(exc).__name__}")
-                break
-            if hashlib.sha256(body).hexdigest() != scanner["archive_sha256"]:
-                integrity.append(f"Trivy release checksum mismatch: {url}")
-                break
-            try:
-                data = extract_trivy(body, url)
-            except ScannerIntegrity as exc:
-                integrity.append(str(exc))
-                break
-            if hashlib.sha256(data).hexdigest() != scanner["binary_sha256"]:
-                integrity.append(f"Trivy executable checksum mismatch: {url}")
-                break
-            return data
-    if integrity:
-        raise ScannerIntegrity("; ".join(integrity + unavailable))
-    raise ScannerUnavailable("; ".join(unavailable))
+    return fetch_verified(scanner, "Trivy", TRIVY_ARCHIVE_LIMIT, TRIVY_MEMBER_LIMIT, 60)
 
 
 def check_trivy_version(binary, version):
@@ -211,6 +160,28 @@ def install_scanner(binary, data):
         raise
 
 
+def verify_build_lock(lock, policy):
+    if [r["name"] for r in parse_lock(lock)] != ["pip"]:
+        raise ValueError("unexpected build tools")
+    provenance = verify(lock, {**policy, "allowed_packages": ["pip"]})
+    evidence = dependency_scan(lock)
+    if evidence["findings"]:
+        raise ValueError("build tool vulnerability")
+    return {"provenance": provenance, "sca": evidence}
+
+
+def download_runtime_wheels(base, env):
+    """主機與容器使用不同的 libc，分開下載雜湊鎖定的 wheels。
+
+Download hash-pinned wheels separately for the host and runtime libc variants."""
+    dest = ROOT / ".state/runtime-wheels"
+    subprocess.run(base + ["download", "--only-binary=:all:", "--no-deps", "--require-hashes",
+                           "--platform", "musllinux_1_2_x86_64", "--platform", "musllinux_1_1_x86_64",
+                           "--index-url", "https://pypi.org/simple", "-r", str(ROOT / "requirements.lock"),
+                           "-r", str(ROOT / "requirements-build.lock"), "--dest", str(dest)],
+                   check=True, env=env, timeout=180)
+
+
 def install(audit):
     audit.stage("configuration")
     if sys.version_info[:2] != (3, 12):
@@ -237,6 +208,7 @@ def install(audit):
               image_pins=pins)
     if sca["findings"]:
         raise RuntimeError("known dependency vulnerabilities; installation blocked")
+    audit.data["build_tools"] = verify_build_lock(ROOT / "requirements-build.lock", policy)
     print(f"G1 preflight verified {len(packages)} pinned packages before installation", flush=True)
     audit.stage("scanner")
     tools = json.loads((ROOT / "security/tools.lock.json").read_text())
@@ -280,6 +252,7 @@ def install(audit):
     subprocess.run(base + ["download", "--only-binary=:all:", "--no-deps", "--require-hashes",
                           "--index-url", "https://pypi.org/simple", "-r", str(ROOT / "requirements.lock"),
                           "--dest", str(wheels)], check=True, env=env)
+    download_runtime_wheels(base, env)
     subprocess.run(base + ["install", "--no-index", "--find-links", str(wheels), "--only-binary=:all:",
                           "--no-deps", "--require-hashes", "-r", str(ROOT / "requirements.lock")], check=True, env=env)
     subprocess.run([python, "-m", "pip", "check"], check=True, env=env)

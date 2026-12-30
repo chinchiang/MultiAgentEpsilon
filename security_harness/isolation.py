@@ -21,7 +21,7 @@ from .inputs import input_files
 from .supervision import valid_run_id
 from .container_http import BoundedClient, docker_environment
 from .processes import DeadlineExceeded, docker_command
-from .results import digest_file, read_regular
+from .results import DATABASE_TMPFS, DATABASE_USER, digest_file, read_regular
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
@@ -199,7 +199,7 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
     if runtime.get("base_image") != tools["python_runtime"]["image"]:
         raise ValueError("trusted runtime base image is stale; rebuild it")
     for path, key in (("requirements.lock", "lock_sha256"), ("security/runtime/server.py", "server_sha256"),
-                      ("scripts/build_runtime.py", "builder_sha256"),
+                      ("scripts/build_runtime.py", "builder_sha256"), ("requirements-build.lock", "build_lock_sha256"),
                       ("security/runtime/request.py", "request_sha256")):
         if hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != runtime[key]:
             raise ValueError("trusted runtime is stale; rebuild it")
@@ -244,13 +244,13 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
         cleanup_errors = []
         try:
             db_image = json.loads((ROOT / "security/tools.lock.json").read_text())["postgres"]["image"]
-            db_tmpfs = {"/var/lib/postgresql/data": "rw,uid=999,gid=999,size=256m", "/tmp": "rw,uid=999,gid=999,size=16m"}
-            docker(*run_flags(names[0], run_id, "create"), "--user", "999:999", "--env-file", str(env_file),
+            db_tmpfs = {"/var/lib/postgresql/data": f"{DATABASE_TMPFS},size=256m", "/tmp": f"{DATABASE_TMPFS},size=16m"}
+            docker(*run_flags(names[0], run_id, "create"), "--user", DATABASE_USER, "--env-file", str(env_file),
                    "--mount", f"type=bind,src={work / 'db'},dst=/var/run/postgresql",
                    "--mount", f"type=bind,src={hba},dst=/etc/epsilon-pg_hba.conf,readonly",
                    *[a for path, options in db_tmpfs.items() for a in ("--tmpfs", f"{path}:{options}")], db_image,
                    "-c", "hba_file=/etc/epsilon-pg_hba.conf", "-c", "listen_addresses=")
-            db_isolation = verify_container(json.loads(docker("inspect", names[0]).stdout)[0], user="999:999",
+            db_isolation = verify_container(json.loads(docker("inspect", names[0]).stdout)[0], user=DATABASE_USER,
                                             image_ref=db_image, tmpfs=db_tmpfs,
                                             mounts=[("bind", str(work / "db"), "/var/run/postgresql", True),
                                                     ("bind", str(hba), "/etc/epsilon-pg_hba.conf", False)])

@@ -12,7 +12,7 @@ def container(user, destinations):
 
 def clean_isolation():
     return {**container("10001:10001", ["/candidate", "/run/epsilon-db", "/run/fixture.json"]),
-            "database": container("999:999", ["/etc/epsilon-pg_hba.conf", "/var/run/postgresql"]),
+            "database": container("70:70", ["/etc/epsilon-pg_hba.conf", "/var/run/postgresql"]),
             "oracle": "host oracle; bounded container HTTP bridge + independent database queries",
             "candidate_lock_sha256": "b" * 64, "runtime_lock_sha256": "b" * 64,
             "http_socket_namespace": "candidate container only", "bridge_attempts": 1}

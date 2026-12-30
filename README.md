@@ -26,6 +26,7 @@ MultiAgentEpsilon/
 ├── security_harness/    可信評估、隔離、掃描與證據核心
 │   └── llm/             模型 gateway、adapter、盲審與評分
 ├── tests/               契約、缺陷變體與隔離回歸
+├── requirements-build.lock 容器建置工具與 wheel 雜湊
 ├── requirements.lock    固定版本與套件雜湊
 ├── requirements-test.lock 測試工具（Hypothesis、ruff 與相依的 sortedcontainers）的版本與雜湊
 ├── requirements.in      套件宣告
@@ -57,6 +58,8 @@ python3 -I scripts/dev_db.py start
 CI runner 以一般使用者（非 root）執行。若本機或容器內以 root 執行，pytest 標頭會顯示警告；root 可讀取權限為 000 的目錄，權限相關測試會走不同分支。推送前請以一般使用者再跑一次，例如 `runuser -u <使用者> -- .venv/bin/python -m pytest -m "not integration" --basetemp=<該使用者可寫目錄>`（checkout 與 `.venv` 須對該使用者可讀）。2026-10-10 main 曾因此失敗一次。
 
 `bootstrap.py` 先核對 PyPI 套件、固定版本、所有 lock 雜湊、7 天冷卻期與 wheel 可用性；驗證 Gitleaks 官方 release checksum 及固定 binary digest，再跑 G2。成功後才下載與安裝 hash-verified wheels，禁用 source builds、額外 index 與隱含依賴解析。首版使用明確核准的 23 個套件；依賴更新需重新審查，不自動擴充 allowlist。
+
+切換到 Alpine 後，先停止舊版拋棄式資料庫（確認可刪除合成資料後執行 `python3 -I scripts/dev_db.py stop`），再從 bootstrap 重新建置。bootstrap 另查核 `requirements-build.lock` 中的 pip，將容器用的 musllinux 與通用 wheels 存至 `.state/runtime-wheels/`。建置後移除 pip 及 ensurepip，以 `sbom-runtime.cdx.json` 核對 18 個 Python 套件。預設政策仍會阻擋有弱點發現的映像，詳見[驗收追蹤](docs/security-recovery.zh-TW.md)。
 
 `build_runtime.py` 以固定 digest 的 Python 映像及已核對 hash 的 wheels 離線建立容器 runtime。`run_security.py` 在無網路、非 root、唯讀根檔案系統的容器執行候選程式。HTTP socket 位於容器的限額 tmpfs，由容器內 bridge 連線，透過有時間／大小限制的 Docker exec 通道傳回不可信回應；host 不解析候選控制的 socket 路徑。可信評分器在容器外核對回應與資料庫副作用。候選 lock 必須與受測 runtime 一致；依賴變更須先更新可信基準並重建。詳見 [可信執行與合併保護](docs/trusted-execution.zh-TW.md)。
 
@@ -156,7 +159,7 @@ The [architecture, flows, and full tree](docs/architecture-overview.zh-TW.md#en)
 | `security/` | Policies, tool pins, rules of engagement, synthetic cases and reference answers |
 | `security_harness/`, `security_harness/llm/` | Trusted evaluation, isolation, scanning, evidence; bounded model adapters and scoring |
 | `tests/` | Contracts, seeded variants, isolation, and regression tests |
-| `requirements.in`, `requirements.lock`, `requirements-test.lock`, `pyproject.toml` | Declared dependencies, version/hash locks for the application and test tools, Python/pytest/ruff configuration |
+| `requirements.in`, `requirements.lock`, `requirements-build.lock`, `requirements-test.lock`, `pyproject.toml` | Declared dependencies, version/hash locks for application, build and test tools, Python/pytest/ruff configuration |
 | `SECURITY.md` | Security-reporting scope and channel availability |
 
 ## Run the pilot
@@ -182,6 +185,8 @@ After a change, run the changed test files first, for example `.venv/bin/python 
 The CI runner is an ordinary non-root user. When run as root locally or in a container, the pytest header prints a warning: root can read mode-000 directories, so permission-dependent tests take other branches. Before pushing, rerun as an ordinary user, for example `runuser -u <user> -- .venv/bin/python -m pytest -m "not integration" --basetemp=<a directory that user can write>` (the checkout and `.venv` must be readable by that user). Main failed once for this reason on October 10.
 
 Bootstrap validates the approved 23-package inventory against PyPI identity, pinned versions, all lock hashes, a seven-day cooling period, and wheel availability. It verifies the scanner's release checksum and pinned binary digest, runs G2, and checks exact-version OSV results before installation. Only verified wheels are installed, with hashes required and source builds, extra indexes, and implicit dependency resolution disabled. Dependency updates require review.
+
+When switching to Alpine, stop the old disposable database first (run `python3 -I scripts/dev_db.py stop` after confirming the synthetic data can be discarded), then rebuild from bootstrap. Bootstrap also verifies pip from `requirements-build.lock` and stages musllinux and universal wheels in `.state/runtime-wheels/`. The build removes pip and ensurepip and verifies 18 Python packages against `sbom-runtime.cdx.json`. The default policy still blocks images with findings. See [acceptance tracking](docs/security-recovery.zh-TW.md#en).
 
 The runtime uses a pinned Python image and verified wheels in an offline build. Candidate code runs in a non-root container with no network and a read-only root. A bounded bridge inside the container sends HTTP to a socket in limited tmpfs; the host never connects through a candidate-controlled socket path. The host oracle checks complete responses and database side effects. The candidate lock must match the tested runtime lock. The development database is loopback-only; isolated evaluation creates a separate networkless database with least-privilege application credentials and removes it afterwards. All data is synthetic.
 

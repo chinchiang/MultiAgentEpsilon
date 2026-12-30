@@ -63,7 +63,7 @@ else:
 def test_candidate_dependency_change_refused_before_container_start(tmp_path, monkeypatch):
     baseline = tmp_path / "baseline"
     baseline.mkdir()
-    paths = {"requirements.lock": "lock_sha256", "security/runtime/server.py": "server_sha256",
+    paths = {"requirements-build.lock": "build_lock_sha256", "requirements.lock": "lock_sha256", "security/runtime/server.py": "server_sha256",
              "scripts/build_runtime.py": "builder_sha256", "security/runtime/request.py": "request_sha256"}
     runtime = {"image_id": "unused", "base_image": json.loads((ROOT / "security/tools.lock.json").read_text())["python_runtime"]["image"]}
     for name, key in paths.items():
@@ -146,10 +146,10 @@ def test_isolation_the_worker_records_satisfies_the_gate_contract():
     from security_harness.isolation import verify_container
     from security_harness.results import validate_isolation
     database = inspected()
-    database["Config"]["User"] = "999:999"
+    database["Config"]["User"] = "70:70"
     evidence = {**verify_container(inspected(), user="10001:10001", image_id="sha256:" + "a" * 64,
                                    mounts=EXPECTED_MOUNTS, tmpfs={"/tmp": "rw,size=16m"}),
-                "database": verify_container(database, user="999:999", image_ref="ref", mounts=EXPECTED_MOUNTS,
+                "database": verify_container(database, user="70:70", image_ref="ref", mounts=EXPECTED_MOUNTS,
                                              tmpfs={"/tmp": "rw,size=16m"}),
                 "candidate_lock_sha256": "b" * 64, "runtime_lock_sha256": "b" * 64, "bridge_attempts": 2}
     validate_isolation(evidence)
@@ -467,3 +467,39 @@ def test_fixture_database_encapsulates_role_snapshot_restore_and_session_sql():
     db.restore({"users": [], "items": fixture_database.seeded_items(), "sessions": []})
     db.insert_session({"token_hash": "h", "user_id": "alice", "expires_at": "2026-01-01T00:00:00Z"})
     assert conn.log[-1] == ("INSERT INTO sessions VALUES (%s,%s,%s)", ("h", "alice", "2026-01-01T00:00:00Z"))
+
+
+def test_database_identity_matches_alpine_postgres():
+    from security_harness.results import DATABASE_USER, DATABASE_TMPFS
+    assert DATABASE_USER == "70:70"
+    assert DATABASE_TMPFS == "rw,uid=70,gid=70"
+
+
+def test_runtime_bootstrap_only_accepts_pinned_installer(tmp_path):
+    from scripts.bootstrap import verify_build_lock
+    from security_harness.preflight import parse_lock
+    lock = ROOT / "requirements-build.lock"
+    assert [r["name"] for r in parse_lock(lock)] == ["pip"]
+    changed = tmp_path / "build.lock"
+    changed.write_text(lock.read_text().replace("pip==", "other=="))
+    with pytest.raises(ValueError, match="unexpected build tools"):
+        verify_build_lock(changed, {})
+
+
+@pytest.mark.parametrize("change", ["clean", "extra", "missing", "wrong-version", "duplicate"])
+def test_runtime_inventory_matches_approved_packages(change):
+    from scripts.build_runtime import verify_runtime_inventory
+    rows = [{"purl": "pkg:pypi/example-pkg@1", "name": "example_pkg", "version": "1"}]
+    if change == "missing":
+        rows.clear()
+    elif change == "extra":
+        rows.append({"purl": "pkg:pypi/pip@1", "name": "pip", "version": "1"})
+    elif change == "wrong-version":
+        rows[0]["version"] = "2"
+    elif change == "duplicate":
+        rows.append(rows[0])
+    if change == "clean":
+        verify_runtime_inventory({"components": rows}, [("example-pkg", "1")])
+    else:
+        with pytest.raises(ValueError, match="runtime package inventory"):
+            verify_runtime_inventory({"components": rows}, [("example-pkg", "1")])

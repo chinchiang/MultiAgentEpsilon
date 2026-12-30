@@ -13,11 +13,15 @@ from security_harness import image_scan as images
 from security_harness.image_scan import ImageScanError
 from security_harness.results import decide, result
 from tests.dependency_evidence import clean_evidence
-from tests.image_evidence import REFS, clean_image_evidence, lockfile, report
+from tests.image_evidence import REFS, database_fixture, clean_image_evidence, lockfile, report
 
 NOW = datetime.now(timezone.utc)
 POLICY = {"required_gates": ["G1"], "max_evidence_age_seconds": 3600,
           "gate_contracts": {"G1": {"kind": "scan", "sca_required": True, "image_scan_required": True}}}
+
+
+def database():
+    return database_fixture(NOW)
 
 
 def judge(packages, sca, pins, evidence, findings=0):
@@ -38,14 +42,16 @@ def test_complete_zero_findings_allowed_and_inventory_is_deterministic(tmp_path)
     assert evidence["sbom"]["specVersion"] == "1.6"
     assert evidence["image_count"] == len(evidence["queries"]) == 2
     assert evidence["status"] == "COMPLETE"
+    del evidence["database"]
+    assert judge(packages, sca, pins, evidence) == "BLOCK"
 
 
 def test_unknown_severity_vulnerability_blocks(tmp_path):
     packages, sca = clean_evidence(2, NOW)
     lock = lockfile(tmp_path)
     pins = images.pinned_images(lock)
-    evidence = images.scan(lock, runner=lambda pin: report(("CVE-2026-0001", "HIGH"), ("GHSA-x", "UNKNOWN"))
-                           if pin["key"] == "python_runtime" else report(), now=NOW)
+    evidence = images.scan(lock, database=database, runner=lambda pin: report(pin, ("CVE-2026-0001", "HIGH"), ("GHSA-x", "UNKNOWN"))
+                           if pin["key"] == "python_runtime" else report(pin), now=NOW)
     assert [f["severity"] for f in evidence["findings"]] == ["HIGH", "UNKNOWN"]
     assert judge(packages, sca, pins, evidence, 2) == "BLOCK"
     assert judge(packages, sca, pins, evidence, 1) == "BLOCK"
@@ -54,7 +60,7 @@ def test_unknown_severity_vulnerability_blocks(tmp_path):
 def test_missing_scanner_never_returns_a_clean_scan(tmp_path):
     lock = lockfile(tmp_path)
     with pytest.raises(ImageScanError, match="^incomplete image coverage$") as caught:
-        images.scan(lock, runner=None, now=NOW)
+        images.scan(lock, database=database, runner=None, now=NOW)
     assert caught.value.evidence["status"] == "INCOMPLETE"
     assert caught.value.evidence["queries"][0]["error_type"] == "ImageScanError"
     pins = images.pinned_images(lock)
@@ -66,7 +72,7 @@ def test_failing_runner_keeps_error_type_without_output(tmp_path):
     def broken(pin):
         raise TimeoutError("must not appear in evidence")
     with pytest.raises(ImageScanError) as caught:
-        images.scan(lock, runner=broken, now=NOW)
+        images.scan(lock, database=database, runner=broken, now=NOW)
     assert "must not appear" not in json.dumps(caught.value.evidence)
     assert caught.value.evidence["queries"][0] == {
         "name": "python_runtime", "ref": REFS["python_runtime"], "status": "ERROR", "error_type": "TimeoutError"}
@@ -107,9 +113,9 @@ def test_changing_lock_during_scan_does_not_return_a_clean_scan(tmp_path):
     lock = lockfile(tmp_path)
     def changed(pin):
         lock.write_text(lock.read_text() + " ")
-        return report()
+        return report(pin)
     with pytest.raises(ImageScanError, match="^lock changed during scan$"):
-        images.scan(lock, runner=changed, now=NOW)
+        images.scan(lock, database=database, runner=changed, now=NOW)
 
 
 @pytest.mark.parametrize("raw", [b"not json", b'{"Results": [], "Results": []}', b'{"x": NaN}',
@@ -121,27 +127,70 @@ def test_changing_lock_during_scan_does_not_return_a_clean_scan(tmp_path):
 def test_partial_or_wrong_scanner_report_never_completes(tmp_path, raw):
     lock = lockfile(tmp_path)
     with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: raw, now=NOW)
+        def runner(pin):
+            try:
+                data = json.loads(report(pin))
+                data.update(images.strict_json(raw))
+                return json.dumps(data).encode()
+            except ValueError:
+                return raw
+        images.scan(lock, database=database, runner=runner, now=NOW)
 
 
 def test_oversized_report_is_refused(tmp_path, monkeypatch):
     lock = lockfile(tmp_path)
     monkeypatch.setattr(images, "MAX_REPORT_BYTES", 10)
     with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: report(), now=NOW)
+        images.scan(lock, database=database, runner=lambda pin: report(pin), now=NOW)
 
 
 def test_scanner_list_boundaries_are_inclusive(tmp_path):
     lock = lockfile(tmp_path)
-    many = [{"VulnerabilityID": f"CVE-2026-{i:05d}", "Severity": "LOW"} for i in range(256)]
-    both = json.dumps({"Results": [{"Vulnerabilities": many}]}).encode()
-    assert len(images.scan(lock, runner=lambda pin: both, now=NOW)["findings"]) == 512
-    crowded = json.dumps({"Results": [{"Vulnerabilities": many + [{"VulnerabilityID": "CVE-9", "Severity": "LOW"}]}]}).encode()
-    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: crowded, now=NOW)
-    targets = json.dumps({"Results": [{"Vulnerabilities": []} for _ in range(65)]}).encode()
-    with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: targets, now=NOW)
+    def many(pin, count):
+        return report(pin, *((f"CVE-2026-{i:05d}", "LOW") for i in range(count)))
+
+    limit = images.MAX_VULNERABILITIES
+    assert len(images.scan(lock, database=database, runner=lambda pin: many(pin, limit), now=NOW)["findings"]) == 2 * limit
+    with pytest.raises(ImageScanError):
+        images.scan(lock, database=database, runner=lambda pin: many(pin, limit + 1), now=NOW)
+    with pytest.raises(ImageScanError):
+        images.scan(lock, database=database, runner=lambda pin: report(pin, *(("X", "HIGH"),) * 2))
+
+
+@pytest.mark.parametrize("change", ["empty", "missing", "name", "digest", "language-only"])
+def test_report_requires_matching_image_and_os_coverage(tmp_path, change):
+    lock = lockfile(tmp_path)
+    def runner(pin):
+        data = json.loads(report(pin))
+        if change == "empty":
+            data["Results"] = []
+        elif change == "missing":
+            data["Results"] = [{}]
+        elif change == "name":
+            data["ArtifactName"] = "other"
+        elif change == "digest":
+            data["Metadata"]["RepoDigests"] = []
+        else:
+            data["Results"][0]["Class"] = "lang-pkgs"
+        return json.dumps(data).encode()
+    with pytest.raises(ImageScanError):
+        images.scan(lock, database=database, runner=runner)
+
+
+def test_package_occurrences_survive_shared_advisory(tmp_path):
+    lock = lockfile(tmp_path)
+    def runner(pin):
+        data = json.loads(report(pin, ("CVE-1", "HIGH")))
+        rows = data["Results"][0]["Vulnerabilities"]
+        rows.extend(dict(rows[0], PkgName=f"lib{i}") for i in range(632))
+        return json.dumps(data).encode()
+    evidence = images.scan(lock, database=database, runner=runner, now=NOW)
+    pins = images.pinned_images(lock)
+    assert images.validate_evidence(evidence, pins, NOW, 3600) == 1266
+    assert judge(*clean_evidence(2, NOW), pins, evidence, 1266) == "BLOCK"
+    evidence["findings"].pop()
+    with pytest.raises(ImageScanError):
+        images.validate_evidence(evidence, pins, NOW, 3600)
 
 
 def test_image_limit_is_inclusive():
@@ -154,18 +203,18 @@ def test_image_limit_is_inclusive():
 
 def test_report_size_boundary_is_inclusive(tmp_path, monkeypatch):
     lock = lockfile(tmp_path)
-    raw = report()
+    raw = max(map(report, images.pinned_images(lock)), key=len)
     monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw))
-    assert images.scan(lock, runner=lambda pin: raw, now=NOW)["status"] == "COMPLETE"
+    assert images.scan(lock, database=database, runner=report, now=NOW)["status"] == "COMPLETE"
     monkeypatch.setattr(images, "MAX_REPORT_BYTES", len(raw) - 1)
     with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: raw, now=NOW)
+        images.scan(lock, database=database, runner=report, now=NOW)
 
 
 def test_non_bytes_runner_output_is_refused(tmp_path):
     lock = lockfile(tmp_path)
     with pytest.raises(ImageScanError, match="^incomplete image coverage$"):
-        images.scan(lock, runner=lambda pin: '{"Results": []}', now=NOW)
+        images.scan(lock, database=database, runner=lambda pin: '{"Results": []}', now=NOW)
 
 
 @pytest.mark.parametrize("attack", ["missing-query", "wrong-ref", "empty-sbom", "hash", "future", "stale",
@@ -215,8 +264,8 @@ def test_tampered_or_incomplete_evidence_blocks(tmp_path, attack):
 
 def test_unknown_severity_is_a_live_finding_not_a_clean_query(tmp_path):
     lock = lockfile(tmp_path)
-    evidence = images.scan(lock, runner=lambda pin: report(("CVE-2026-0001", "UNKNOWN"))
-                           if pin["key"] == "postgres" else report(), now=NOW)
+    evidence = images.scan(lock, database=database, runner=lambda pin: report(pin, ("CVE-2026-0001", "UNKNOWN"))
+                           if pin["key"] == "postgres" else report(pin), now=NOW)
     assert evidence["status"] == "COMPLETE" and len(evidence["findings"]) == 1
     pins = images.pinned_images(lock)
     assert judge(*clean_evidence(2, NOW), pins, evidence, 1) == "BLOCK"

@@ -8,6 +8,8 @@
 
 圖中的實線表示已實作的執行或資料關係；虛線表示暫停、復原或尚待部署的路徑，依節點標示判讀。圖表使用 Mermaid 原始檔，另提供可直接開啟與分享的 SVG。
 
+追蹤[安全驗收與待辦](security-recovery.zh-TW.md)。
+
 ## 系統架構總覽
 
 ![系統架構總覽](diagrams/architecture-overview.svg)
@@ -139,6 +141,7 @@ MultiAgentEpsilon/
 │   ├── repeated-review.zh-TW.md
 │   ├── security-boundaries-20261008.zh-TW.md
 │   ├── security-expansion-20261008.zh-TW.md
+│   ├── security-recovery.zh-TW.md
 │   ├── structured-output.zh-TW.md
 │   ├── trusted-check-publisher.zh-TW.md
 │   └── trusted-execution.zh-TW.md
@@ -309,6 +312,7 @@ MultiAgentEpsilon/
 ├── README.md
 ├── SECURITY.md
 ├── pyproject.toml
+├── requirements-build.lock
 ├── requirements-test.lock
 ├── requirements.in
 ├── requirements.lock
@@ -325,7 +329,8 @@ MultiAgentEpsilon/
 ├── .venv/                     Python 3.12 虛擬環境
 ├── .tools/                    固定工具及 AWS CLI
 ├── .state/                    本機 runtime／DB 設定與執行狀態
-│   ├── wheels/                已核對雜湊的套件 wheels
+│   ├── runtime-wheels/        已核對雜湊的容器套件
+│   ├── wheels/                已核對雜湊的主機套件
 │   ├── hypothesis/            Hypothesis 性質測試的範例資料庫
 │   └── runs/<run-id>/          擁有者與程序群組回收清冊
 ├── artifacts/                 各次執行證據與索引
@@ -355,7 +360,7 @@ mmdc --configFile docs/diagrams/mermaid-config.json \
 
 ## 範圍與後續
 
-目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系、映像層級內容盤點與 KEV／EPSS，以及較大模型樣本。映像 digest pin 清冊、CycloneDX SBOM 與 Trivy 掃描器報告契約已納入 G1（Trivy 0.77.0 pin 已完成）；真機驗收仍待有 Docker 的機器執行。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
+目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系、映像層級內容盤點與 KEV／EPSS，以及較大模型樣本。映像 digest pin 清冊、CycloneDX SBOM 與 Trivy 掃描器報告契約已納入 G1（Trivy 0.77.0 pin 已完成）；本機 Docker 已完成掃描，仍有弱點阻擋。建置另核對最終映像內的 Python 清冊。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
 
 main 已包含評估、簽章與獨立突變測試共同成功的最終必要關卡；儲存庫已恢復公開並完成正式簽章驗收。先前私人儲存庫的簽章平台限制及修正歷史見[擴充紀錄](security-expansion-20261008.zh-TW.md)。
 
@@ -366,6 +371,8 @@ main 已包含評估、簽章與獨立突變測試共同成功的最終必要關
 The current baseline (the main commit, its post-merge CI run, test and mutant counts) and the chain of earlier baselines are recorded only in [milestone status](milestone-status.zh-TW.md#en) and are not repeated here.
 
 Solid arrows represent implemented execution/data paths; dashed arrows indicate paused, recovery, or undeployed paths as labeled. Editable Mermaid and standalone SVG are bilingual.
+
+Track [security acceptance and open work](security-recovery.zh-TW.md#en).
 
 ## System architecture
 
@@ -423,7 +430,7 @@ The shared [GitHub trust module](../security_harness/github_trust.py) collects c
 
 Directory purposes: .github CI/review ownership; deploy production templates; docs architecture/coverage/acceptance; fixture_app synthetic target; scripts operational entries; security protected policy/tools/cases; security_harness trusted core (llm model path); tests contracts/mutations/isolation/recovery. __init__.py marks packages. The tracked tree excludes generated files, caches, Git internals, and private attachments.
 
-Generated local paths (not tracked): .venv Python 3.12 environment; .tools pinned tools/AWS CLI; .state runtime/DB settings, verified wheels and runs/<run-id> ownership inventory; artifacts/<run-id>/report.json schema 3 security/schema 3 model evidence (older model reports are schema 2), with inputs/ holding a model report's archived catalog, reference and model RoE; optional adjudications/<note-id>.json; explicit pytest.xml; latest.txt security index; .pytest_cache; scratch/ for architecture reports and handoff files (see AGENTS.md). Paths are created as needed, not claims of running services. /tmp/epsilon-run-<uid>-<run-id> must be reclaimed. CI trusted/ and candidate/ are separate runner checkouts; ZIP contains trusted/artifacts/ and audit/.
+Generated local paths (not tracked): .venv Python 3.12 environment; .tools pinned tools/AWS CLI; .state runtime/DB settings, verified host and runtime wheels and runs/<run-id> ownership inventory; artifacts/<run-id>/report.json schema 3 security/schema 3 model evidence (older model reports are schema 2), with inputs/ holding a model report's archived catalog, reference and model RoE; optional adjudications/<note-id>.json; explicit pytest.xml; latest.txt security index; .pytest_cache; scratch/ for architecture reports and handoff files (see AGENTS.md). Paths are created as needed, not claims of running services. /tmp/epsilon-run-<uid>-<run-id> must be reclaimed. CI trusted/ and candidate/ are separate runner checkouts; ZIP contains trusted/artifacts/ and audit/.
 
 After editing any diagrams/*.mmd, regenerate matching SVG with Mermaid CLI 11.12.0 and mermaid-config.json, using an available browser. Rendering dependencies stay outside application Python locks:
 
@@ -435,4 +442,4 @@ Repeat for the other three diagrams. Regenerate the tracked tree after file addi
 
 ## Scope and remaining work
 
-This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems, image layer-content inventory or KEV/EPSS, or large model sampling. Declared image digest-pin inventory, CycloneDX SBOM and the Trivy scanner-report contract are in G1 (Trivy 0.77.0 pinned); live acceptance still needs a docker-capable machine. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).
+This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems, image layer-content inventory or KEV/EPSS, or large model sampling. Declared image digest-pin inventory, CycloneDX SBOM and the Trivy scanner-report contract are in G1 (Trivy 0.77.0 pinned); local Docker scans completed with blocking findings. The build also checks the final Python inventory. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).
