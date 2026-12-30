@@ -5,6 +5,7 @@ Scheduled monitor: fail as soon as the live main ruleset is weaker than the audi
 Read-only, needs no pull request and certifies no behavioral probe."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -53,10 +54,14 @@ def main(argv=None, reader=None):
     parser.add_argument('--output', type=Path, default=ROOT / 'artifacts/ruleset-monitor.json',
                         help='監看證據路徑 / monitor evidence path')
     args = parser.parse_args(argv)
-    if reader is None:
-        repository = load_trust_scope(ROOT).repository
-        reader = GitHubReader(ReadOnlyGitHub(), repository)
-    evidence = monitor(reader)
+    if reader is None and os.getenv("GITHUB_ACTIONS") == "true" and not os.getenv("GH_TOKEN", "").strip():
+        evidence = {"decision": "ERROR", "failed": [], "unknown": [], "errors": ["MissingRulesetToken"]}
+        print("::error::請設定唯讀 RULESET_READ_TOKEN / Configure read-only RULESET_READ_TOKEN")
+    else:
+        if reader is None:
+            repository = load_trust_scope(ROOT).repository
+            reader = GitHubReader(ReadOnlyGitHub(), repository)
+        evidence = monitor(reader)
     write_json(args.output, evidence)
     print(json.dumps(evidence, ensure_ascii=False, indent=2))
     for name in evidence['unknown']:
