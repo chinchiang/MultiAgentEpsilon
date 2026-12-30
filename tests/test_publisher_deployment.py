@@ -180,3 +180,18 @@ def test_publisher_template_pins_the_same_verifier_as_the_tool_lock():
     template = json.loads((ROOT / "security/trusted-publisher.example.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "security/tools.lock.json").read_text(encoding="utf-8"))
     assert template["attestation_verifier_sha256"] == lock["github_cli"]["binary_sha256"]
+
+
+@pytest.mark.parametrize("count", [206, 256, 257])
+def test_deployment_archive_file_limit(count):
+    from scripts.prepare_publisher_deployment import archive_digest
+
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w") as archive:
+        for index in range(count):
+            archive.addfile(tarfile.TarInfo(f"file-{index}"))
+    if count > 256:
+        with pytest.raises(Denied, match="ARCHIVE_ENTRY"):
+            archive_digest(output.getvalue())
+    else:
+        assert archive_digest(output.getvalue()).startswith("worktree-manifest-v1:sha256:")

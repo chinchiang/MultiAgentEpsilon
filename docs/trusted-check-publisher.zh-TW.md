@@ -107,6 +107,12 @@ systemctl enable --now epsilon-publisher@<驗收-PR-編號>.timer
 
 本地測試驗證程式拒絕與再次查核邏輯。App 註冊、主機部署、實際 API 相容性、專用來源規則綁定與遠端行為驗收仍待完成。
 
+### 切換與停止條件
+
+1. 部署負責人從已審查且完整通過的 main 提交重新封裝。封存檔最多 256 個檔案、每檔 1 MiB、總計 20 MiB。執行 `sha256sum -c SHA256SUMS`，另核對來源提交與審查紀錄。缺少任一 App 識別碼的演練包不得部署。
+2. 獨立驗收者在隔離分支記錄每個案例的提交、執行編號、重試次數、檢查來源 App ID、規則集版本與預期及實際結果。正反例全部符合，且 #147 監看成功後，才交由擁有者核准新增來源綁定。
+3. 若驗收失敗，維持原規則。若切換後讀回不符，停止發布與合併，保留必要檢查，還原上一份已驗證的發布服務設定並重驗。若沒有可回復版本，維持阻擋並交由擁有者處理。
+
 ## 安裝簽章驗證工具
 
 使用已獨立核准的程式版本，在 Linux x86_64 下載並核對封存與執行檔兩層雜湊：
@@ -196,6 +202,12 @@ This is a one-shot publisher plus polling template, without webhook reception, P
 After real publication, read back check_run.app.id equals the dedicated App ID. Add epsilon/trusted-merge to main Ruleset with that Expected source; retain trusted-security-pilot, strict checks, all review/no-force-push rules. Do not select shared 15368 or invent IDs.
 
 First use isolated acceptance branches/PRs and a non-admin developer to reject wrong-App same-name success, other workflows/repositories, wrong SHA/attempt, stale/incomplete reports, absent/dismissed approval, changed versions, failed checks, and direct pushes; valid conditions alone pass. Preserve actual identity/rules/responses. Self-review or draft blocking is insufficient; do not risk successful unsafe main merges. App registration, host deployment, real API compatibility, binding, and behavior remain pending.
+
+### Cutover and stop conditions
+
+1. The deployment owner prepares a fresh bundle from a reviewed, passing main commit. The archive allows 256 files, 1 MiB per file and 20 MiB total. Run `sha256sum -c SHA256SUMS` and separately verify the source commit and review history. Never deploy a rehearsal bundle missing either App identifier.
+2. An independent reviewer records the commit, run ID, attempt, check App ID, ruleset version and expected and actual outcome for each isolated case. Obtain owner approval for binding only after all positive and negative cases match and the #147 monitor succeeds.
+3. Keep existing rules if acceptance fails. On a readback mismatch after cutover, stop publication and merges, retain required checks, restore the last verified publisher configuration and repeat acceptance. If none exists, keep merges blocked and escalate to the owner.
 
 ## Install the signature verifier
 

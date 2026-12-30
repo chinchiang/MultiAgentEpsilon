@@ -36,7 +36,7 @@ git archive honors export-ignore/subst; verify bytes actually being deployed,
                  "ARCHIVE_ENTRY")
             if member.isdir():
                 continue
-            need(member.isfile() and member.name not in names and len(files) < 200
+            need(member.isfile() and member.name not in names and len(files) < 256
                  and member.size <= 1024**2, "ARCHIVE_ENTRY")
             names.add(member.name)
             stream = archive.extractfile(member)
