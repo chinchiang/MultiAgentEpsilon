@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from hashlib import sha256
+import copy
 import json
 from pathlib import Path
 import secrets
@@ -246,6 +247,18 @@ class Engine:
                 (self.identity,),
             )
             self.row(db)
+
+    guarded_methods = ("challenge", "apply", "interrupt", "revoke")
+
+    def _execute_guarded(self, stamp, method, *args, **kwargs):
+        need(method in self.guarded_methods)
+        engine = copy.copy(self)
+        engine._stamp = stamp
+        engine._storage_error = None
+        result = getattr(engine, method)(*args, **kwargs)
+        if engine._storage_error is not None:
+            raise engine._storage_error
+        return result
 
     @contextmanager
     def tx(self, *, provisioning=False):

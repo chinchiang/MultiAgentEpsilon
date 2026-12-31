@@ -1,6 +1,7 @@
 """執行合成遷移，不產生合併證據。 / Rehearse a synthetic migration without merge evidence."""
 
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -26,12 +27,15 @@ def main():
             raise ValueError()
         sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-        with tempfile.TemporaryDirectory() as directory:
-            cases = [
-                rehearse(Path(directory) / f"{route}-{abort}.db", route, abort)
-                for route in ("EXTERNAL", "ORIGINAL")
-                for abort in (False, True)
-            ]
+        directory = tempfile.mkdtemp(prefix="epsilon-rehearsal-")
+        result["recovery_directory"] = directory
+        cases = [
+            rehearse(Path(directory) / f"{route}-{abort}.db", route, abort)
+            for route in ("EXTERNAL", "ORIGINAL")
+            for abort in (False, True)
+        ]
+        shutil.rmtree(directory)
+        del result["recovery_directory"]
         result.update(decision="PASS", cases=cases)
     except Exception as exc:
         result["error_type"] = type(exc).__name__

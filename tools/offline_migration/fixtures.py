@@ -88,9 +88,19 @@ class Lab:
     def challenge(self, action):
         return self.engine.challenge(action)
 
+    def issue_guarded(self, gate, action):
+        self.now += 1
+        reply = gate.call("challenge", action)
+        need(reply["decision"] == "OK")
+        return self.evidence(reply["result"], action)
+
     def issue(self, action, *, reads=None, read_offsets=(1, 2), **overrides):
         self.now += 1
-        q = self.challenge(action)
+        return self.evidence(
+            self.challenge(action), action, reads, read_offsets, **overrides
+        )
+
+    def evidence(self, q, action, reads=None, read_offsets=(1, 2), **overrides):
         self.now += 2
         row = self.engine.snapshot()
         outcome = "M" if action == "resolve" else row["outcome"]

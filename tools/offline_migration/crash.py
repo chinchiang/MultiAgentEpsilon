@@ -89,31 +89,95 @@ def crash(point, operation, mode):
     operation()
 
 
-def scenario(Lab, root, mode, name, rows):
-    origin, action, target = CASES[name]
-    lab = Lab(root / "base.db")
-    lab.until(origin)
-    ticket = lab.issue(action, **({"phase": "MISMATCH"} if name == "reject" else {}))
-    serial = lab.grants["migration"]["body"]["serial"]
+class Trial:
+    """為故障與中斷共用同一份起始狀態。 / Share initial state across fault and crash trials."""
 
-    def operate():
+    def __init__(self, root, mode, name):
+        from fixtures import Lab
+
+        self.root = root
+        self.mode = mode
+        self.lab = Lab(root / "base.db")
+        origin, action, _ = CASES[name]
+        self.lab.until(origin)
+        self.ticket = self.lab.issue(
+            action, **({"phase": "MISMATCH"} if name == "reject" else {})
+        )
+        self.serial = self.lab.grants["migration"]["body"]["serial"]
         if name == "interrupt":
-            return lab.engine.interrupt(operation_id="crash-interrupt")
-        if name == "revoke":
-            return lab.engine.revoke(serial, operation_id="crash-revoke")
-        return lab.submit(ticket)
+            self.command = ("interrupt", (), {"operation_id": "pause"})
+        elif name == "revoke":
+            self.command = ("revoke", (self.serial,), {"operation_id": "revoke"})
+        else:
+            self.command = ("apply", (self.ticket,), {})
 
-    def prepare(filename):
-        path = root / filename
-        with closing(CONNECT(root / "base.db")) as src, closing(CONNECT(path)) as db:
+    def operate(self, gate=None):
+        method, args, kwargs = self.command
+        if gate is not None:
+            return gate.call(method, *args, **kwargs)
+        return getattr(self.lab.engine, method)(*args, **kwargs)
+
+    def prepare(self, filename, *, storage_faults=False):
+        path = self.root / filename
+        with (
+            closing(CONNECT(self.root / "base.db")) as src,
+            closing(CONNECT(path)) as db,
+        ):
             src.backup(db)
             require(
-                db.execute("PRAGMA journal_mode=" + mode).fetchone()[0] == mode.lower()
+                db.execute("PRAGMA journal_mode=" + self.mode).fetchone()[0]
+                == self.mode.lower()
             )
-        lab.filename = path
-        lab.restart()
+            if storage_faults:
+                db.execute("CREATE TABLE padding(data BLOB)")
+                db.execute(
+                    "CREATE TABLE late(ref INTEGER REFERENCES audit(id) DEFERRABLE INITIALLY DEFERRED)"
+                )
+        self.lab.filename = path
+        self.lab.restart()
         return path
 
+
+def recover(trial, name, path, committed, before, after, result):
+    lab, serial, ticket = trial.lab, trial.serial, trial.ticket
+    operate = trial.operate
+    origin = CASES[name][0]
+    expected = after if committed else before
+    require(snapshot(path) == expected)
+    lab.restart()
+    require(snapshot(path) == expected)
+    if not committed:
+        require(operate() == result)
+        require(snapshot(path) == after)
+    if name in ("interrupt", "revoke"):
+        lab.restart()
+        require(operate() == result)
+        require(snapshot(path) == after)
+    if name == "interrupt":
+        require(lab.submit(ticket) == "BLOCK")
+        require(lab.step("reconcile") == "RESTORED")
+        lab.until("CLOSED")
+        require(lab.state == "CLOSED")
+    elif name == "revoke":
+        require(lab.submit(ticket) == "BLOCK")
+        require(lab.state == origin)
+        require(snapshot(path)["revoked"] == [(serial,)])
+    else:
+        require(lab.submit(ticket) == "BLOCK")
+        replay = snapshot(path)
+        require(
+            all(replay[k] == after[k] for k in ("run", "used", "revoked", "operations"))
+        )
+        require(replay["audit"][:-1] == after["audit"])
+        require(lab.events()[-1]["result"] == "BLOCK")
+    snapshot(path)
+
+
+def scenario(root, mode, name, rows):
+    target = CASES[name][2]
+    trial = Trial(root, mode, name)
+    lab, serial = trial.lab, trial.serial
+    prepare, operate = trial.prepare, trial.operate
     control = prepare("control.db")
     before = snapshot(control)
     result = operate()
@@ -151,41 +215,7 @@ def scenario(Lab, root, mode, name, rows):
         child(lambda: crash(point, operate, mode), 73)
         committed = point == "after_commit"
 
-        def recover():
-            expected = after if committed else before
-            require(snapshot(path) == expected)
-            lab.restart()
-            require(snapshot(path) == expected)
-            if not committed:
-                require(operate() == result)
-                require(snapshot(path) == after)
-            if name in ("interrupt", "revoke"):
-                lab.restart()
-                require(operate() == result)
-                require(snapshot(path) == after)
-            if name == "interrupt":
-                require(lab.submit(ticket) == "BLOCK")
-                require(lab.step("reconcile") == "RESTORED")
-                lab.until("CLOSED")
-                require(lab.state == "CLOSED")
-            elif name == "revoke":
-                require(lab.submit(ticket) == "BLOCK")
-                require(lab.state == origin)
-                require(snapshot(path)["revoked"] == [(serial,)])
-            else:
-                require(lab.submit(ticket) == "BLOCK")
-                replay = snapshot(path)
-                require(
-                    all(
-                        replay[k] == after[k]
-                        for k in ("run", "used", "revoked", "operations")
-                    )
-                )
-                require(replay["audit"][:-1] == after["audit"])
-                require(lab.events()[-1]["result"] == "BLOCK")
-            snapshot(path)
-
-        child(recover, 0)
+        child(lambda: recover(trial, name, path, committed, before, after, result), 0)
         rows.append(
             dict(
                 mode=mode,
@@ -202,13 +232,11 @@ def scenario(Lab, root, mode, name, rows):
 def main():
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
-        from fixtures import Lab
-
         for mode in ("DELETE", "WAL"):
             for name in CASES:
                 print(mode, name, flush=True)
                 with tempfile.TemporaryDirectory(dir=tmp) as trial:
-                    scenario(Lab, Path(trial), mode, name, rows)
+                    scenario(Path(trial), mode, name, rows)
     require(len(rows) == len({(r["mode"], r["case"], r["point"]) for r in rows}) == 74)
     require(sum(r["recovered"] == "committed" for r in rows) == 14)
     return dict(

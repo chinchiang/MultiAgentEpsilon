@@ -1,6 +1,5 @@
 """單一帳本的持久化寫入阻擋。 / Persistent write gate for one ledger."""
 
-import copy
 import json
 import fcntl
 import os
@@ -152,7 +151,7 @@ class Guard:
 
     def call(self, method, *args, **kwargs):
         try:
-            check(method in ("challenge", "apply", "interrupt", "revoke"))
+            check(method in self.engine.guarded_methods)
             with self._lock() as db:
                 last, pending = self._state(db)
                 if pending is not None:
@@ -171,17 +170,14 @@ class Guard:
                         == 1
                     )
                     check(self._state(db) == (last, token))
-                engine = copy.copy(self.engine)
-                engine._stamp = (last, token)
-                engine._storage_error = None
                 try:
-                    result = getattr(engine, method)(*args, **kwargs)
+                    result = self.engine._execute_guarded(
+                        (last, token), method, *args, **kwargs
+                    )
                 except Refused:
                     state = self._resolve(db)
                     self._finish(db, token, state["outcome"] == "COMMITTED")
                     return dict(decision="BLOCK", outcome="REFUSED")
-                if engine._storage_error is not None:
-                    raise engine._storage_error
                 self._finish(db, token, True)
                 return dict(
                     decision="BLOCK"

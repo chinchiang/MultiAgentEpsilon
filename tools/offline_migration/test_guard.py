@@ -106,8 +106,14 @@ class Safety(unittest.TestCase):
         self.assertEqual(self.lab.events(), before)
 
     def test_control_failure_after_commit(self):
-        with patch.object(self.g, "_finish", side_effect=sqlite3.OperationalError()):
-            result = self.g.call("revoke", "A", operation_id="i")
+        from contextlib import closing
+
+        with closing(sqlite3.connect(self.g.control)) as db, db:
+            db.execute(
+                "CREATE TRIGGER stop_finish BEFORE UPDATE ON gate "
+                "WHEN NEW.pending IS NULL BEGIN SELECT RAISE(ABORT,'stop'); END"
+            )
+        result = self.g.call("revoke", "A", operation_id="i")
         self.assertEqual(result["decision"], "BLOCK")
         self.assertEqual(self.g.inspect()["outcome"], "COMMITTED")
 

@@ -12,7 +12,7 @@ from guard import Guard
 from machine import Refused
 
 
-class Recovery(unittest.TestCase):
+class LedgerChecks:
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -27,7 +27,7 @@ class Recovery(unittest.TestCase):
             closing(sqlite3.connect(self.g.control)) as control,
         ):
             return (
-                control.execute("SELECT * FROM gate").fetchall(),
+                control.execute("SELECT * FROM gate ORDER BY id").fetchall(),
                 *[
                     db.execute("SELECT * FROM " + table + " ORDER BY 1").fetchall()
                     for table in (
@@ -48,6 +48,8 @@ class Recovery(unittest.TestCase):
         self.assertEqual(state.get("outcome"), "NOT_COMMITTED")
         return state["token"]
 
+
+class Recovery(LedgerChecks, unittest.TestCase):
     def test_restart_malformed_marker(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE guard_marker SET token='invalid'")

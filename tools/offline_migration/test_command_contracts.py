@@ -1,4 +1,4 @@
-"""V3.3 操作契約，含一項內部防禦檢查。 / V3.3 command contracts including one internal guard."""
+"""V3.3 操作契約。 / V3.3 command contracts."""
 
 from contextlib import closing
 from pathlib import Path
@@ -38,8 +38,14 @@ class Commands(unittest.TestCase):
         self.unchanged(lambda: self.engine.revoke(42, operation_id="numeric"))
 
     def test_internal_unknown_action(self):
-        # 公開介面不會送出此動作。 / Public callers never produce this action.
-        self.unchanged(lambda: self.engine._command("unknown", "unsupported", "A"))
+        from guard import Guard
+
+        gate = Guard(self.engine, lambda _: None)
+        self.assertEqual(gate.install()["decision"], "READY")
+        before = self.engine.snapshot(), self.engine.events()
+        self.assertEqual(gate.call("unsupported", "A")["decision"], "BLOCK")
+        self.assertEqual(gate.inspect()["decision"], "READY")
+        self.assertEqual((self.engine.snapshot(), self.engine.events()), before)
 
     def revoked(self, key):
         query = "SELECT serial FROM revoked"

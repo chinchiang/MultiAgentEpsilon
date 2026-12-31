@@ -2,55 +2,24 @@
 
 from contextlib import closing
 import sqlite3
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import patch
-from fixtures import Lab
-from guard import Guard
 from machine import Refused
+from test_recovery_edges import LedgerChecks
 
 
-class Consistency(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name) / "sample.db"
-        self.lab = Lab(self.path)
-        self.g = Guard(self.lab.engine, lambda _: None)
-        self.assertEqual(self.g.install()["decision"], "READY")
-
+class Consistency(LedgerChecks, unittest.TestCase):
     def change(self, path, sql, args=()):
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA ignore_check_constraints=ON")
             db.execute(sql, args)
 
-    def read(self):
-        with (
-            closing(sqlite3.connect(self.g.control)) as c,
-            closing(sqlite3.connect(self.path)) as l,
-        ):
-            return (
-                c.execute("SELECT * FROM gate ORDER BY id").fetchall(),
-                *[
-                    l.execute("SELECT * FROM " + t + " ORDER BY 1").fetchall()
-                    for t in ("run", "guard_marker", "audit", "operations", "revoked")
-                ],
-            )
-
-    def pending(self):
-        with patch("sqlite3.connect", side_effect=sqlite3.OperationalError()):
-            self.assertEqual(self.g.call("challenge", "enter")["decision"], "BLOCK")
-        state = self.g.inspect()
-        self.assertEqual(state["outcome"], "NOT_COMMITTED")
-        return state["token"]
-
     def blocked(self, token="invalid"):
-        before = self.read()
+        before = self.snapshot()
         self.assertEqual(self.g.inspect().get("outcome"), "UNKNOWN")
         self.assertEqual(self.g.resume(token, "NOT_COMMITTED")["decision"], "BLOCK")
         self.assertEqual(self.g.call("challenge", "enter")["decision"], "BLOCK")
-        self.assertEqual(self.read(), before)
+        self.assertEqual(self.snapshot(), before)
 
     def test_extra_marker(self):
         self.change(
@@ -108,7 +77,7 @@ class Consistency(unittest.TestCase):
         self.blocked()
         with self.assertRaises(Refused):
             self.lab.restart()
-        self.assertEqual(self.read()[1], [])
+        self.assertEqual(self.snapshot()[1], [])
 
     def test_misnumbered_gate(self):
         self.change(self.g.control, "UPDATE gate SET id=2")
@@ -147,9 +116,9 @@ class Consistency(unittest.TestCase):
             self.g.control,
             "CREATE TRIGGER lose AFTER UPDATE OF pending ON gate WHEN NEW.pending IS NOT NULL BEGIN UPDATE gate SET pending=NULL; END",
         )
-        before = self.read()
+        before = self.snapshot()
         self.assertEqual(self.g.call("challenge", "enter")["decision"], "BLOCK")
-        self.assertEqual(self.read(), before)
+        self.assertEqual(self.snapshot(), before)
 
     def test_finish_readback(self):
         self.change(
@@ -166,9 +135,9 @@ class Consistency(unittest.TestCase):
     def test_stale_valid_pending(self):
         token = self.pending()
         self.change(self.g.control, "UPDATE gate SET pending=?", ("2" * 48,))
-        before = self.read()
+        before = self.snapshot()
         self.assertEqual(self.g.resume(token, "NOT_COMMITTED")["decision"], "BLOCK")
-        self.assertEqual(self.read(), before)
+        self.assertEqual(self.snapshot(), before)
 
     def test_dropped_table_blocks_direct_write(self):
         self.change(self.path, "DROP TABLE guard_marker")
@@ -193,7 +162,7 @@ class Consistency(unittest.TestCase):
         self.blocked()
 
     def test_duplicate_generated_token(self):
-        last = self.read()[0][0][2]
+        last = self.snapshot()[0][0][2]
         reads = []
 
         def clock():
@@ -201,9 +170,9 @@ class Consistency(unittest.TestCase):
             return self.lab.now
 
         self.lab.engine.clock = clock
-        before = self.read()
+        before = self.snapshot()
         with patch("guard.secrets.token_hex", return_value=last):
             state = self.g.call("challenge", "enter")
         self.assertEqual(state["decision"], "BLOCK")
         self.assertEqual(reads, [])
-        self.assertEqual(self.read(), before)
+        self.assertEqual(self.snapshot(), before)

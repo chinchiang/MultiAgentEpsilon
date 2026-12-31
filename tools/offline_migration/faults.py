@@ -15,7 +15,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from guard import Guard, pipe_reporter
 
 CONNECT = sqlite3.connect
 EXPECTED = {
@@ -126,48 +125,111 @@ def child_result(task):
     return result
 
 
-def scenario(root, mode, name, rows):
-    from fixtures import Lab
+def inject_and_verify(trial, path, mode, fault):
+    from guard import Guard, pipe_reporter
+
+    lab = trial.lab
+    reader, writer = os.pipe()
+
+    gate = Guard(lab.engine, pipe_reporter(writer))
+    require(gate.install()["decision"] == "READY")
+    status = child_result(
+        lambda: inject(path, mode, fault, lambda: trial.operate(gate))
+    )
+    os.close(writer)
+    with os.fdopen(reader) as stream:
+        notice = json.load(stream)
+    require(
+        notice["decision"] == "BLOCK" and notice["error_type"] == status["error_type"]
+    )
+    require(set(notice) <= {"decision", "outcome", "code", "error_type"})
+    if fault == "lost_reply":
+        require(status["phase"] == "after_commit")
+    if fault == "readonly" or (fault == "write_limit" and mode == "DELETE"):
+        require(status["phase"] == "statement")
+    require(status["code"] in EXPECTED[fault])
+    if fault == "commit_fk" or (fault == "write_limit" and mode == "WAL"):
+        require(status["phase"] == "commit")
+    if fault in ("capacity", "audit_abort"):
+        require(status["phase"] == "audit")
+    if fault == "operation_abort":
+        require(status["phase"] == "operation")
+
+    return status
+
+
+def recover(trial, name, path, fault, before, after, expected):
     from crash import CASES, snapshot
+    from guard import Guard
 
+    lab = trial.lab
+    command = name in ("interrupt", "revoke")
     origin, action, target = CASES[name]
-    lab = Lab(root / "base.db")
-    lab.until(origin)
-    ticket = lab.issue(action, **({"phase": "MISMATCH"} if name == "reject" else {}))
-    serial = lab.grants["migration"]["body"]["serial"]
+    cold = snapshot(path)
+    lab.restart()
+    gate = Guard(lab.engine, lambda event: None)
+    require(gate.call("challenge", "enter").get("outcome") == "PENDING")
+    state = gate.inspect()
+    outcome = "COMMITTED" if fault in ("lost_reply", "state_abort") else "NOT_COMMITTED"
+    require(state["outcome"] == outcome)
+    require(snapshot(path) == cold)
+    require(gate.resume(state["token"], outcome)["decision"] == "READY")
+    require(snapshot(path) == cold)
+    if fault == "lost_reply":
+        require(cold == after)
+        return "no_retry"
+    with closing(CONNECT(path)) as db:
+        for table in ("padding", "late"):
+            require(not db.execute("SELECT * FROM " + table).fetchall())
+    if fault == "state_abort":
+        require(cold["audit"][:-1] == before["audit"])
+        require(all(cold[k] == before[k] for k in ("used", "revoked", "operations")))
+        expect = list(before["run"][0])
+        expect[4] = None
+        expect[8] = lab.now
+        require(cold["run"] == [tuple(expect)])
+        event = lab.events()[-1]
+        require(
+            (
+                event["state"],
+                event["next_state"],
+                event["result"],
+                event["error_type"],
+            )
+            == (origin, origin, "BLOCK", "IntegrityError")
+        )
+        require(trial.operate(gate)["result"] == "BLOCK" and lab.state == origin)
+        fresh = lab.issue_guarded(gate, action)
+        require(gate.call("apply", fresh)["result"] == expected and lab.state == target)
+        snapshot(path)
+        return "fresh_request"
+    require(cold == before)
+    require(trial.operate(gate)["result"] == expected and snapshot(path) == after)
+    if command:
+        require(trial.operate(gate)["result"] == expected and snapshot(path) == after)
+    else:
+        require(trial.operate(gate)["result"] == "BLOCK")
+        replay = snapshot(path)
+        require(
+            all(replay[k] == after[k] for k in ("run", "used", "revoked", "operations"))
+        )
+        require(replay["audit"][:-1] == after["audit"])
+    return "same_request"
 
-    def operate():
-        if name == "interrupt":
-            return lab.engine.interrupt(operation_id="pause")
-        if name == "revoke":
-            return lab.engine.revoke(serial, operation_id="revoke")
-        return lab.submit(ticket)
 
-    def guarded(g):
-        if name == "interrupt":
-            return g.call("interrupt", operation_id="pause")
-        if name == "revoke":
-            return g.call("revoke", serial, operation_id="revoke")
-        return g.call("apply", ticket)
+def scenario(root, mode, name, rows):
+    from crash import CASES, Trial, snapshot
+
+    _, _, target = CASES[name]
+    trial = Trial(root, mode, name)
+    lab = trial.lab
 
     def prepare(label):
-        path = root / (label + ".db")
-        with closing(CONNECT(root / "base.db")) as src, closing(CONNECT(path)) as db:
-            src.backup(db)
-            require(
-                db.execute("PRAGMA journal_mode=" + mode).fetchone()[0] == mode.lower()
-            )
-            db.execute("CREATE TABLE padding(data BLOB)")
-            db.execute(
-                "CREATE TABLE late(ref INTEGER REFERENCES audit(id) DEFERRABLE INITIALLY DEFERRED)"
-            )
-        lab.filename = path
-        lab.restart()
-        return path
+        return trial.prepare(label + ".db", storage_faults=True)
 
     control = prepare("control")
     before = snapshot(control)
-    expected = operate()
+    expected = trial.operate()
     after = snapshot(control)
     require(lab.state == target and after["audit"][:-1] == before["audit"])
     command = name in ("interrupt", "revoke")
@@ -183,107 +245,10 @@ def scenario(root, mode, name, rows):
         print(mode, name, fault, flush=True)
         path = prepare(fault)
         require(snapshot(path) == before)
-        reader, writer = os.pipe()
-
-        gate = Guard(lab.engine, pipe_reporter(writer))
-        require(gate.install()["decision"] == "READY")
-        status = child_result(lambda: inject(path, mode, fault, lambda: guarded(gate)))
-        os.close(writer)
-        with os.fdopen(reader) as stream:
-            notice = json.load(stream)
-        require(
-            notice["decision"] == "BLOCK"
-            and notice["error_type"] == status["error_type"]
+        status = inject_and_verify(trial, path, mode, fault)
+        retry = child_result(
+            lambda: recover(trial, name, path, fault, before, after, expected)
         )
-        require(set(notice) <= {"decision", "outcome", "code", "error_type"})
-        if fault == "lost_reply":
-            require(status["phase"] == "after_commit")
-        if fault == "readonly" or (fault == "write_limit" and mode == "DELETE"):
-            require(status["phase"] == "statement")
-        require(status["code"] in EXPECTED[fault])
-        if fault == "commit_fk" or (fault == "write_limit" and mode == "WAL"):
-            require(status["phase"] == "commit")
-        if fault in ("capacity", "audit_abort"):
-            require(status["phase"] == "audit")
-        if fault == "operation_abort":
-            require(status["phase"] == "operation")
-
-        def recover():
-            cold = snapshot(path)
-            lab.restart()
-            gate = Guard(lab.engine, lambda event: None)
-            require(gate.call("challenge", "enter").get("outcome") == "PENDING")
-            state = gate.inspect()
-            outcome = (
-                "COMMITTED"
-                if fault in ("lost_reply", "state_abort")
-                else "NOT_COMMITTED"
-            )
-            require(state["outcome"] == outcome)
-            require(snapshot(path) == cold)
-            require(gate.resume(state["token"], outcome)["decision"] == "READY")
-            require(snapshot(path) == cold)
-            if fault == "lost_reply":
-                require(cold == after)
-                return "no_retry"
-            with closing(CONNECT(path)) as db:
-                for table in ("padding", "late"):
-                    require(not db.execute("SELECT * FROM " + table).fetchall())
-            if fault == "state_abort":
-                require(cold["audit"][:-1] == before["audit"])
-                require(
-                    all(cold[k] == before[k] for k in ("used", "revoked", "operations"))
-                )
-                expect = list(before["run"][0])
-                expect[4] = None
-                expect[8] = lab.now
-                require(cold["run"] == [tuple(expect)])
-                event = lab.events()[-1]
-                require(
-                    (
-                        event["state"],
-                        event["next_state"],
-                        event["result"],
-                        event["error_type"],
-                    )
-                    == (origin, origin, "BLOCK", "IntegrityError")
-                )
-                require(guarded(gate)["result"] == "BLOCK" and lab.state == origin)
-                original = lab.engine
-
-                class Interface:
-                    def challenge(self, action):
-                        return gate.call("challenge", action)["result"]
-
-                    def snapshot(self):
-                        return original.snapshot()
-
-                lab.engine = Interface()
-                fresh = lab.issue(action)
-                lab.engine = original
-                require(
-                    gate.call("apply", fresh)["result"] == expected
-                    and lab.state == target
-                )
-                snapshot(path)
-                return "fresh_request"
-            require(cold == before)
-            require(guarded(gate)["result"] == expected and snapshot(path) == after)
-            if command:
-                require(guarded(gate)["result"] == expected and snapshot(path) == after)
-            else:
-                require(guarded(gate)["result"] == "BLOCK")
-                replay = snapshot(path)
-                require(
-                    all(
-                        replay[k] == after[k]
-                        for k in ("run", "used", "revoked", "operations")
-                    )
-                )
-                require(replay["audit"][:-1] == after["audit"])
-            return "same_request"
-
-        retry = child_result(recover)
         require(
             retry
             == (

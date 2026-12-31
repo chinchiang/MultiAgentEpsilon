@@ -120,7 +120,7 @@ uv pip sync --python "$P" --require-hashes --only-binary :all: "$T/requirements.
 
 `run.py` 無參數。兩條路徑各演練完成與中止，寫入經過 Guard，重啟後須為 `READY` 且流程為 `CLOSED`。成功僅代表演練通過，`authorizes_merge` 永遠為假。失敗時回傳非零結束碼。後三項分別測試未啟用 Guard 的程序中斷、啟用 Guard 的儲存故障及兩種日誌模式下的完整性。
 
-限單一監督程序與可信目錄。控制檔與帳本無跨檔案原子性。待核對時先停止寫入，核對業務與稽核結果，再以相符的權杖及結果呼叫 `resume`。結果不明時禁止重裝或重試。演練結束即清除暫存資料，無法驗證同步回退、實體斷電或完成寫入後回覆遺失的情況。
+限單一監督程序與可信目錄。控制檔與帳本無跨檔案原子性。待核對時先停止寫入，核對業務與稽核結果，再以相符的權杖及結果呼叫 `resume`。結果不明時禁止重裝或重試。成功才清除暫存資料。失敗時若已建立私有目錄，請依輸出的 `recovery_directory` 保留並核對帳本和控制檔。此工具無法驗證同步回退、實體斷電或完成寫入後回覆遺失的情況。
 
 ## 離線突變與性質測試
 
@@ -242,7 +242,7 @@ Use Linux, Python 3.12 and uv with the [shared commands](#v35-離線遷移演練
 
 Run `run.py` without arguments. Each route exercises completion and abort through Guard. After reopening, the gate must be `READY` and the run `CLOSED`. Success applies only to the simulation. `authorizes_merge` is always false. Failure exits nonzero. The final three commands check unguarded process crashes, guarded storage faults and integrity in both journal modes.
 
-Use one supervisor in a trusted directory. The control file and ledger lack cross-file atomicity. Stop writes while pending. Verify business and audit results before calling `resume` with the matching token and outcome. Never reinstall or retry on unknown outcomes. Temporary data is discarded on exit. Coordinated rollback, physical power loss and lost replies after gate finalization are outside the rehearsal.
+Use one supervisor in a trusted directory. The control file and ledger lack cross-file atomicity. Stop writes while pending. Verify business and audit results before calling `resume` with the matching token and outcome. Never reinstall or retry on unknown outcomes. Only success clears temporary data. On failure, retain and inspect the ledger and control file in the private directory identified by `recovery_directory`, if created. Coordinated rollback, physical power loss and lost replies after gate finalization are outside the rehearsal.
 
 ## Offline mutation and property tests
 
