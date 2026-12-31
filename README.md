@@ -102,6 +102,26 @@ G2 與 subject digest 共用輸入清冊：生成物名稱只在儲存庫根目�
 
 目前基準（main 的 commit、合併後 CI 執行、測試數與突變數）以及歷史基準鏈只記錄在[里程碑狀態](docs/milestone-status.zh-TW.md)，此處不重複。
 
+## V3.5 離線遷移演練
+
+在 Linux、Python 3.12 與 uv 環境執行。工具使用獨立虛擬環境、暫存 SQLite 帳本與合成簽署者。首次安裝需要取得雜湊鎖定的套件。演練本身不連線至 GitHub，不讀取憑證，也不變更規則或核准合併。
+
+```bash
+T=tools/offline_migration
+uv venv --python 3.12 .state/rehearsal
+P=.state/rehearsal/bin/python
+uv pip sync --python "$P" --require-hashes --only-binary :all: "$T/requirements.lock"
+"$P" -IB "$T/run.py"
+"$P" -IB -m unittest discover -s "$T"
+"$P" -IB "$T/crash.py"
+"$P" -IB "$T/faults.py"
+"$P" -IB "$T/integrity_probe.py"
+```
+
+`run.py` 無參數。兩條路徑各演練完成與中止，寫入經過 Guard，重啟後須為 `READY` 且流程為 `CLOSED`。成功僅代表演練通過，`authorizes_merge` 永遠為假。失敗時回傳非零結束碼。後三項分別測試未啟用 Guard 的程序中斷、啟用 Guard 的儲存故障及兩種日誌模式下的完整性。
+
+限單一監督程序與可信目錄。控制檔與帳本無跨檔案原子性。待核對時先停止寫入，核對業務與稽核結果，再以相符的權杖及結果呼叫 `resume`。結果不明時禁止重裝或重試。演練結束即清除暫存資料，無法驗證同步回退、實體斷電或完成寫入後回覆遺失的情況。
+
 ## 離線突變與性質測試
 
 [自動突變與 Hypothesis 操作說明](docs/mutation-testing.zh-TW.md)涵蓋政策、證據 JSON 與模型回應判定。安裝測試工具後可離線執行；存活突變、逾時與工具錯誤均使 CI 失敗。
@@ -215,6 +235,14 @@ Every path, including fixture and documentation, requires an independent, write-
 Ruleset 24512048 is active without bypass, but the shared Actions App 15368 and a check name do not uniquely identify a trusted workflow. Until the dedicated App is deployed, run `python3 -I scripts/verify_required_check.py --pr <number>` before approval/merge. It validates every same-named check's event, workflow, head repository/branch, whole-run success, and absence of another-base or retargeted PR from that head repository and branch, including closed PRs. Any PR from that branch into another base blocks whatever its head or close time; retarget history is read for every PR sharing the head and for every one whose head has moved unless it closed more than seven days before the run was created. Seven days assumes a bounded delay between an event and its run; it is not a proof. It also blocks any same-named commit status on the head (an Actions token can post one and the ruleset may count it) and takes the newest check by creation order, so a queued rerun is never masked by an earlier success. See the [publisher guide](docs/trusted-check-publisher.zh-TW.md#en). App deployment and developer-role denial acceptance remain pending.
 
 The current baseline (the main commit, its post-merge CI run, test and mutant counts) and the chain of earlier baselines are recorded only in [milestone status](docs/milestone-status.zh-TW.md#en) and are not repeated here.
+
+## V3.5 offline migration rehearsal
+
+Use Linux, Python 3.12 and uv with the [shared commands](#v35-離線遷移演練). Initial setup fetches hash-pinned wheels into a separate environment. The rehearsal uses temporary SQLite ledgers and synthetic signers. It does not contact GitHub, read credentials, change rules or authorize merges.
+
+Run `run.py` without arguments. Each route exercises completion and abort through Guard. After reopening, the gate must be `READY` and the run `CLOSED`. Success applies only to the simulation. `authorizes_merge` is always false. Failure exits nonzero. The final three commands check unguarded process crashes, guarded storage faults and integrity in both journal modes.
+
+Use one supervisor in a trusted directory. The control file and ledger lack cross-file atomicity. Stop writes while pending. Verify business and audit results before calling `resume` with the matching token and outcome. Never reinstall or retry on unknown outcomes. Temporary data is discarded on exit. Coordinated rollback, physical power loss and lost replies after gate finalization are outside the rehearsal.
 
 ## Offline mutation and property tests
 
