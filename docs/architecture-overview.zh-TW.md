@@ -299,6 +299,32 @@ MultiAgentEpsilon/
 │   ├── test_trusted_publisher.py
 │   ├── test_verify_required_check.py
 │   └── test_workflow_contract.py
+├── tools/
+│   └── offline_migration/
+│       ├── contract.json
+│       ├── crash.py
+│       ├── faults.py
+│       ├── fixtures.py
+│       ├── guard.py
+│       ├── integrity_probe.py
+│       ├── machine.py
+│       ├── monitor-v3.1.json
+│       ├── requirements.in
+│       ├── requirements.lock
+│       ├── run.py
+│       ├── test_boundaries.py
+│       ├── test_cli.py
+│       ├── test_command_contracts.py
+│       ├── test_consistency.py
+│       ├── test_contracts.py
+│       ├── test_faults.py
+│       ├── test_guard.py
+│       ├── test_lab.py
+│       ├── test_operations.py
+│       ├── test_recovery_edges.py
+│       ├── test_repairs.py
+│       ├── test_storage_contracts.py
+│       └── test_upgrade.py
 ├── .env.example
 ├── .gitattributes
 ├── .gitignore
