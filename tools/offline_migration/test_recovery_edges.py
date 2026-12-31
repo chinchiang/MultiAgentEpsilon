@@ -144,3 +144,24 @@ class Recovery(LedgerChecks, unittest.TestCase):
         ):
             self.assertEqual(self.g.call("challenge", "enter")["decision"], "BLOCK")
             self.assertEqual(self.snapshot(), before)
+
+
+class Reconciliation(unittest.TestCase):
+    def test_mismatch_keeps_pending(self):
+        from crash import Trial, snapshot
+        from faults import inject_and_verify, recover
+
+        with tempfile.TemporaryDirectory() as tmp:
+            trial = Trial(Path(tmp), "DELETE", "enter")
+            path = trial.prepare("fault.db", storage_faults=True)
+            before = snapshot(path)
+            inject_and_verify(trial, path, "DELETE", "lost_reply")
+            gate = Guard(trial.lab.engine, lambda _: None)
+            pending = gate.inspect()
+            self.assertEqual(pending["outcome"], "COMMITTED")
+            after = snapshot(path)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE audit SET result='wrong'")
+            with self.assertRaises(ValueError):
+                recover(trial, "enter", path, "lost_reply", before, after, "READY")
+            self.assertTrue(gate.inspect() == pending)

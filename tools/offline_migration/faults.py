@@ -173,15 +173,12 @@ def recover(trial, name, path, fault, before, after, expected):
     outcome = "COMMITTED" if fault in ("lost_reply", "state_abort") else "NOT_COMMITTED"
     require(state["outcome"] == outcome)
     require(snapshot(path) == cold)
-    require(gate.resume(state["token"], outcome)["decision"] == "READY")
-    require(snapshot(path) == cold)
-    if fault == "lost_reply":
-        require(cold == after)
-        return "no_retry"
     with closing(CONNECT(path)) as db:
         for table in ("padding", "late"):
             require(not db.execute("SELECT * FROM " + table).fetchall())
-    if fault == "state_abort":
+    if fault == "lost_reply":
+        require(cold == after)
+    elif fault == "state_abort":
         require(cold["audit"][:-1] == before["audit"])
         require(all(cold[k] == before[k] for k in ("used", "revoked", "operations")))
         expect = list(before["run"][0])
@@ -198,12 +195,19 @@ def recover(trial, name, path, fault, before, after, expected):
             )
             == (origin, origin, "BLOCK", "IntegrityError")
         )
+    else:
+        require(cold == before)
+    require(snapshot(path) == cold)
+    require(gate.resume(state["token"], outcome)["decision"] == "READY")
+    require(snapshot(path) == cold)
+    if fault == "lost_reply":
+        return "no_retry"
+    if fault == "state_abort":
         require(trial.operate(gate)["result"] == "BLOCK" and lab.state == origin)
         fresh = lab.issue_guarded(gate, action)
         require(gate.call("apply", fresh)["result"] == expected and lab.state == target)
         snapshot(path)
         return "fresh_request"
-    require(cold == before)
     require(trial.operate(gate)["result"] == expected and snapshot(path) == after)
     if command:
         require(trial.operate(gate)["result"] == expected and snapshot(path) == after)

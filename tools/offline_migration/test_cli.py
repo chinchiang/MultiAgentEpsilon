@@ -81,6 +81,10 @@ runpy.run_path(sys.argv.pop(), run_name="__main__")
             self.assertEqual(folder.parent, Path(tmp))
             self.assertEqual(folder.stat().st_mode & 0o077, 0)
             (ledger,) = folder.glob("*.db")
+            from fixtures import Rehearsal
+
+            status = Rehearsal.inspect_retained(ledger)
+            self.assertEqual(status, {"decision": "BLOCK", "outcome": "NOT_COMMITTED"})
             with closing(
                 sqlite3.connect(ledger.as_uri() + ".control?mode=ro", uri=True)
             ) as db:

@@ -1,5 +1,8 @@
 """僅供測試的簽署者與規則快照。 / Test-only signers and simulated rule snapshots."""
 
+import json
+from pathlib import Path
+
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from machine import (
@@ -248,7 +251,32 @@ class Rehearsal(Lab):
     def __init__(self, filename, route):
         self.alerts = []
         super().__init__(filename, route)
+        public_keys = {role: key.hex() for role, key in self.keys.items()}
+        with Path(str(filename) + ".public.json").open("xb") as manifest:
+            manifest.write(encode(dict(scope=self.scope, public_keys=public_keys)))
         need(self.guard.install() == {"decision": "READY"})
+
+    @staticmethod
+    def inspect_retained(filename):
+        """只核對留存的合成帳本。 / Inspect a retained synthetic ledger without resuming it."""
+        from guard import Guard
+
+        try:
+            need(
+                Path(filename).is_file() and Path(str(filename) + ".control").is_file()
+            )
+            manifest = json.loads(Path(str(filename) + ".public.json").read_bytes())
+            keys = {
+                role: bytes.fromhex(key)
+                for role, key in manifest["public_keys"].items()
+            }
+            engine = Engine(filename, keys, manifest["scope"], lambda: 0)
+            status = Guard(engine, lambda _: None).inspect()
+            return {k: v for k, v in status.items() if k in ("decision", "outcome")}
+        except Exception as exc:
+            return dict(
+                decision="BLOCK", outcome="UNKNOWN", error_type=type(exc).__name__
+            )
 
     def restart(self):
         from guard import Guard
