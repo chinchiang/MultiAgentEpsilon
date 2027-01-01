@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3.7 · 離線切換 / Offline cutover</title>
+<style>
+body{background:#f3f2eb;color:#163e39;max-width:780px;margin:5vh auto;padding:0 20px;font:17px/1.6 system-ui}section{padding:1.3em;background:white;border:1px solid #d3ded6;border-radius:14px;margin:16px 0}button,select{font:inherit;background:#fff;border:1px solid #39786d;border-radius:8px;padding:8px;margin:4px;color:inherit;cursor:pointer}button:hover,#next,button[aria-pressed=true]{background:#105348;color:white}output{font:600 20px monospace;display:block;overflow-wrap:anywhere}small{color:#605d4c}li{border-bottom:1px solid #deded4}h1{line-height:1.2}
+</style>
+<small>V3.7 拋棄式原型 / Prototype　／　OFFLINE_ONLY　／　authorizes_merge=false</small>
+<h1>帳本切換演練<br>Offline cutover</h1>
+<p>示意模型，僅操作記憶體。所有按鈕均可自由試用。<br>In-memory illustration. Try any action or follow a scenario.</p>
+<nav id="tabs"></nav>
+<button id="next">下一步 / Next</button><button id="reset">重設 / Reset</button>
+<section><output id="state"></output><p id="tip" aria-live="polite"></p><div id="buttons"></div></section>
+<small>最新事件在上 / Newest first</small><ol id="log"></ol>
+<script>
+const el=id=>document.getElementById(id),labels=['寫入 / Write','遺失回覆 / Lose reply','重查 / Recheck','停寫 / Stage','驗證 / Verify','隔離來源 / Fence','啟用 / Activate','復原 / Recover'],paths=[[0,3,4,5,6],[1,0,2,0],[3,0,7,0]];
+let route=0;let phase,owner,epoch,events,step;
+function draw(message){el('state').textContent=owner+' · '+phase+' · G'+epoch+' · '+events+' events'; el('tip').textContent=message;el('next').disabled=step>=paths[route].length}
+function reset(){phase='ACTIVE';owner='SQLite';epoch=1;events=step=0;el('log').replaceChildren();draw('每次重送都沿用 ID A。 / All retries use ID A.')}
+function act(i){
+let ok=true;
+if(i<=1&&phase==='ACTIVE'){events=1;if(i===1)phase='QUARANTINED'}
+else if(i===2&&phase==='QUARANTINED'){epoch++;phase='ACTIVE'}
+else if(i===3&&phase==='ACTIVE')phase='STAGING';
+else if(i===4&&phase==='STAGING')phase='VERIFIED';
+else if(i===5&&phase==='VERIFIED')phase='SOURCE_FENCED';
+else if((i===6||i===7)&&phase==='SOURCE_FENCED'){epoch++;phase='ACTIVE';owner=owner==='SQLite'?'PostgreSQL':'SQLite'}
+else if(i===7&&['STAGING','VERIFIED'].includes(phase))phase='ACTIVE';
+else ok=false;
+let msg=ok?(phase==='QUARANTINED'?'結果未知，請重查 / Unknown, recheck required':'已執行 / Applied'):'拒絕，狀態不符 / Blocked by state';
+let li=document.createElement('li');li.textContent=labels[i]+' → '+msg+' · '+phase;el('log').prepend(li);draw(msg)}
+labels.forEach((l,i)=>{let b=document.createElement('button');b.textContent=l;b.onclick=()=>act(i);el('buttons').append(b)});
+el('next').onclick=()=>act(paths[route][step++]);el('reset').onclick=reset;
+const tabs=['正常切換 / Cutover','回覆遺失 / Lost reply','切換中斷 / Interrupted staging'].map((text,i)=>{const b=document.createElement('button');b.textContent=text;b.onclick=()=>{route=i;tabs.forEach((t,k)=>t.setAttribute('aria-pressed',k===i));reset()};el('tabs').append(b);return b});tabs[0].onclick();
+</script></html>

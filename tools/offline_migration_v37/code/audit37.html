@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3.7 完整查核 / Full audit</title>
+<style>
+body{max-width:860px;margin:5vh auto;padding:0 20px;background:#f5f5f1;color:#173837;font:16px/1.65 system-ui}button,select{font:inherit;padding:7px 12px;background:white;border:1px solid #266c64;border-radius:7px;color:inherit;margin:4px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#176355;color:white}section{padding:19px;background:white;border-radius:14px;margin:16px 0}h1,h2{line-height:1.25}small{color:#516663}b{color:#176355}
+</style>
+<small>V3.7 • 離線原型 / Offline prototype</small>
+<h1>保留每筆驗證，完整檢視能快多少？</h1>
+<p>在同一份 SQLite 帳本交替執行兩版查核。新版在查詢中驗證每筆摘要與序號範圍，並核對總筆數。<br>How much faster is a full view with every seal checked? Both versions read the same ledger. The new query checks each seal, sequence bounds and total count.</p>
+<section>
+<h2>實測結果 / Measured costs</h2>
+<label>額外嘗試與未決意圖 / Extra attempts &amp; intents
+<select id="group"></select></label>
+<table style="width:100%;text-align:left;line-height:2"><thead><tr><th>中位數 / Median</th><th>原版 / Old</th><th>新版 / New</th></tr></thead><tbody id="metrics"></tbody></table>
+<small>各項分開計時，取十次中位數，不能直接相加。兩版均執行相同的 SQLite 結構檢查。<br>Independent medians of ten runs, not additive. Both use the same SQLite integrity check.</small>
+</section>
+<section>
+<h2>中斷後還能找回結果嗎？ / Can we recover?</h2>
+<p>記憶體示意，同一 ID 每次提交相同內容。重查完成前不可重送。<br>In-memory illustration. Same ID and request. Resolve uncertainty before retrying.</p>
+<div id="panel" aria-live="polite"></div><p id="free"></p>
+<h3>逐步演練 / Guided scenarios</h3><div id="tabs"></div><p id="hint"></p><div id="guide"></div>
+</section>
+<small>OFFLINE_ONLY · authorizes_merge=false · schema 3704</small>
+<script>
+const data=[{"history": 0, "intents": 0, "old": [0.6348525, 0.022522, 0.009628000000000001], "next": [0.630574, 0.021385, 0.009693]}, {"history": 256, "intents": 0, "old": [1.1548745, 0.443299, 0.0906995], "next": [1.0256975, 0.3177945, 0.09086]}, {"history": 4094, "intents": 0, "old": [9.803595, 7.1421635000000006, 1.981745], "next": [7.8188895, 5.0502475, 1.9785089999999999]}, {"history": 4096, "intents": 0, "old": [9.71802, 7.0635265, 1.960095], "next": [7.613475, 5.1624225, 1.975809]}, {"history": 16384, "intents": 0, "old": [44.5741955, 42.600971, 15.373438499999999], "next": [35.031318, 30.1565635, 15.247533]}, {"history": 0, "intents": 2048, "old": [6.748547500000001, 2.5996705, 0.243846], "next": [6.9428909999999995, 2.621682, 0.24529849999999997]}];
+const el=id=>document.getElementById(id);
+const labels=['送出 / Submit','提交前中斷 / Lose before commit','提交後中斷 / Lose reply','重查 / Recover','竄改紀錄 / Alter history','重設 / Reset'];
+const paths=[
+ ['重送 / Retry','同一操作只生效一次。 / Reuse the receipt.',[0,0]],
+ ['回滾 / Rollback','未提交時重查後再送。 / Retry a confirmed rollback.',[1,0,3,0]],
+ ['回覆遺失 / Lost reply','核對已提交的結果。 / Confirm a committed result.',[2,0,3,0]],
+ ['資料損壞 / Damage','紀錄不一致時停寫。 / Block on inconsistent history.',[0,4,0,3]]];
+const initial=()=>({generation:1,attempts:0,effects:0,waiting:false,damaged:false,intent:false,result:'就緒 / Ready'});
+function reduce(s,i){
+ if(i===5)return initial();
+ if(i===4||s.damaged)return {...s,damaged:true,result:'停寫 / Blocked'};
+ if(i===3)return s.waiting?{...s,generation:s.generation+1,waiting:false,result:s.effects?'已提交 / Committed':'未提交 / Rolled back'}:{...s,result:'無待查交易 / Nothing pending'};
+ const a={...s,attempts:s.attempts+1};
+ if(s.waiting)return {...a,result:'請先重查 / Pending'};
+ if(s.effects)return {...a,intent:false,result:'回傳收據 / Reused'};
+ if(i===0)return {...a,intent:false,effects:1,result:'已提交 / Committed'};
+ return {...a,intent:true,waiting:true,effects:Number(i===2),result:'結果未知 / Unknown'};
+}
+function showMetrics(){
+ const r=data[Number(el('group').value)];
+ el('metrics').innerHTML=['完整檢視 / View','紀錄查核 / Record scan','結構檢查 / SQLite integrity'].map((title,i)=>'<tr><td>'+title+'</td>'+[r.old,r.next].map(xs=>'<td>'+xs[i].toFixed(i<5?2:0)+(i<5?' ms':'')+'</td>').join('')+'</tr>').join('');
+}
+data.forEach((item,i)=>{let opt=document.createElement('option');opt.value=i;opt.textContent=item.history+' / '+item.intents;el('group').append(opt)});
+el('group').value='4';el('group').onchange=showMetrics;showMetrics();
+function button(id,name,click){const b=document.createElement('button');b.textContent=name;b.onclick=click;el(id).append(b);return b}
+let state,active,step;
+function draw(){
+ el('panel').innerHTML='<b>'+state.result+'</b><p>世代 / Generation '+state.generation+'　嘗試 / Attempts '+state.attempts+'　效果 / Effects '+state.effects+'<br>意圖 / Intent '+(state.intent?'✓':'—')+'　待查 / Pending '+(state.waiting?'✓':'—')+'　損壞 / Damaged '+(state.damaged?'✓':'—')+'</p>';
+ el('guide').replaceChildren();
+ paths[active][2].forEach((cmd,j)=>{const b=button('guide',(j<step?'✓ ':'')+(j+1)+'. '+labels[cmd],()=>{state=reduce(state,cmd);step++;draw()});b.disabled=j!==step});
+ button('guide','重新開始 / Restart',()=>select(active));
+}
+function select(i){state=initial();active=i;step=0;el('hint').textContent=paths[i][1];tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));draw()}
+labels.forEach((l,i)=>button('free',l,()=>{state=reduce(state,i);step=0;draw()}));
+const tabs=paths.map(([title],i)=>button('tabs',title,()=>select(i)));select(0);
+</script></html>

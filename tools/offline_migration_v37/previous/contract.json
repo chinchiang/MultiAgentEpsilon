@@ -1,0 +1,40 @@
+{
+  "design_only": true,
+  "authorizes_merge": false,
+  "replaces_original_monitor": false,
+  "repository_id": 1403706385,
+  "repository": "chinchiang/MultiAgentEpsilon",
+  "branch": "main",
+  "A": {"context":"trusted-security-pilot","integration_id":15368},
+  "P": null,
+  "F": null,
+  "unresolved_bindings_block_migration": true,
+  "signed_fields": ["schema_version","purpose","issuer","key_id","audience","request_id","sequence","observed_from","observed_until","expires_at","repository_id","repository","branch","main_sha","api_version","monitor_build_sha256","trust_manifest_sha256","policy_sha256","stage","expected_rules_sha256","actual_rules_sha256","effective_rules_sha256","snapshot_digests","legacy_decision","failed","unknown","phase_result","errors"],
+  "additional_live_fields": ["nonce","requested_at","previous_stage","migration_sha256","authority_sha256","verifier_receipt_sha256","pr_number","base_sha","head_sha","merge_tree","app_identity_digest","consumer_id"],
+  "nullable_only_on_error": ["main_sha","actual_rules_sha256","effective_rules_sha256","snapshot_digests","verifier_receipt_sha256"],
+  "stages": [
+    ["original","A",false,"OK",[]],
+    ["freeze","A",true,"DRIFT",["no_bypass"]],
+    ["parallel","AP",true,"DRIFT",["no_bypass"]],
+    ["migration","P",true,"DRIFT",["no_bypass","required_check_present"]],
+    ["restore-A","AP",true,"DRIFT",["no_bypass"]],
+    ["remove-P","A",true,"DRIFT",["no_bypass"]],
+    ["close","A",false,"OK",[]]
+  ],
+  "stage_columns":["stage","required","frozen","legacy_decision","failed"],
+  "acceptance_cases_pending": {
+    "missing_bypass_list":"ERROR",
+    "incomplete_pagination":"ERROR",
+    "inconsistent_reads":"ERROR",
+    "extra_bypass_actor_during_freeze":"MISMATCH",
+    "wrong_check_source_same_name":"MISMATCH",
+    "unexpected_inherited_rule":"MISMATCH",
+    "expected_drift_and_exact_authorized_state":"MATCH",
+    "replayed_nonce_after_restart":"REJECT",
+    "stale_signature_or_wrong_audience":"REJECT",
+    "missing_live_verifier":"BLOCK",
+    "lost_heartbeat":"ALERT_AND_BLOCK",
+    "recovery_grant_for_merge":"REJECT",
+    "restored_baseline":"REQUIRE_ORIGINAL_OK"
+  }
+}

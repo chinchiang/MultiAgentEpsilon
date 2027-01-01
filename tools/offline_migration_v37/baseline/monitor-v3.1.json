@@ -1,0 +1,142 @@
+{
+  "version": "3.1",
+  "design_only": true,
+  "decision": "BLOCK",
+  "authorizes_merge": false,
+  "selected_path": null,
+  "amendment_sha256": null,
+  "automatic_fallback": false,
+  "retain_original_alerts": true,
+  "bind_path_before_freeze": true,
+  "ordinary_required_check": {
+    "context": "trusted-security-pilot",
+    "integration_id": 15368
+  },
+  "paths": {
+    "ORIGINAL": {
+      "entry_and_close": [
+        "original_manual_ok",
+        "original_scheduled_ok"
+      ],
+      "allowed_original_limitations": [],
+      "qualification": []
+    },
+    "EXTERNAL": {
+      "qualification": [
+        "signed_amendment"
+      ],
+      "entry_and_close": [
+        "external_manual_match_ok",
+        "external_scheduled_match_ok",
+        "healthy_watchdog",
+        "valid_bound_amendment"
+      ],
+      "allowed_original_limitations": [
+        "verified_read_limitation",
+        "verified_schedule_absence"
+      ],
+      "each_limitation_requires_explicit_signed_evidence": true
+    }
+  },
+  "authority_purposes": [
+    "monitor-substitution",
+    "migration",
+    "recovery"
+  ],
+  "signed_extension_fields": [
+    "monitor_path",
+    "amendment_sha256",
+    "original_observation_status",
+    "original_diagnostics_sha256",
+    "watchdog_receipt_sha256",
+    "qualification_sha256",
+    "migration_id"
+  ],
+  "amendment_digest_null_only_for_bound_original": true,
+  "proposed_seconds": {
+    "poll": 300,
+    "watchdog": 600,
+    "live_max": 60,
+    "clock_tolerance": 5,
+    "merge_authority": 1800
+  },
+  "all_live_operations": [
+    "independent_signed_match",
+    "exact_recomputed_legacy_result",
+    "exact_failed_set",
+    "no_unknown_or_errors",
+    "two_consistent_reads",
+    "fresh_nonce",
+    "valid_scoped_authority",
+    "verified_stage_and_prior_state",
+    "atomic_nonce_consumption"
+  ],
+  "pending_acceptance_cases": {
+    "original_ok_external_not_qualified": "REQUIRE_ORIGINAL_AND_LIVE_MONITOR",
+    "external_verified_absence_with_complete_bound_evidence": "ELIGIBLE_FOR_MONITOR_GATE_ONLY",
+    "external_verified_read_limitation_with_complete_bound_evidence": "ELIGIBLE_FOR_MONITOR_GATE_ONLY",
+    "generic_denied": "BLOCK",
+    "unknown_bypass_in_external_observation": "BLOCK",
+    "original_unexplained_drift": "BLOCK",
+    "missing_qualification_cycle": "BLOCK",
+    "amendment_revoked_or_expired": "BLOCK",
+    "different_pr_same_head": "BLOCK",
+    "path_change_after_freeze": "BLOCK",
+    "expired_merge_with_valid_independent_recovery_and_monitor": "RECOVERY_ONLY",
+    "monitor_lost_during_recovery": "STOP_AUTOMATION_AND_ESCALATE",
+    "closed_without_fresh_selected_path_evidence": "REMAIN_OPEN",
+    "original_missing_common_qualification": "BLOCK",
+    "external_missing_common_qualification": "BLOCK",
+    "interrupted_before_release": "RECONCILE_BEFORE_WRITE",
+    "unknown_merge_result": "STOP_WRITES_AND_ALERT",
+    "interrupted_after_release": "REMAIN_OPEN_AND_ALERT",
+    "stale_closure_receipt": "REMAIN_OPEN_AND_ALERT"
+  },
+  "common_qualification": {
+    "applies_to": [
+      "ORIGINAL",
+      "EXTERNAL"
+    ],
+    "required": [
+      "isolated_cases",
+      "manual_observation",
+      "complete_scheduled_observations",
+      "independent_readback",
+      "watchdog_delivery",
+      "reconciled_differences"
+    ],
+    "min_original_calendar_cycles": 2
+  },
+  "evidence_policy": {
+    "workflow_fields": [
+      "decision",
+      "time",
+      "identifiers",
+      "diagnostic_digest"
+    ],
+    "allow_raw_output": false
+  },
+  "recovery": {
+    "monitor": "observe_and_alert_only",
+    "controller": "independent_recovery_verification",
+    "sole_writer": "rule_administrator",
+    "unknown_outcome": "STOP_WRITES_AND_ALERT",
+    "pre_release": [
+      "valid_recovery_authority",
+      "verified_outcome",
+      "restored_rules",
+      "applicable_acceptance",
+      "temporary_merge_access_revoked"
+    ],
+    "after_verified_release": "PENDING_ACCEPTANCE",
+    "closure_requires": [
+      "fresh_selected_path_after_release",
+      "actual_main",
+      "effective_rules",
+      "revocation_record"
+    ],
+    "failure": "REMAIN_OPEN_AND_ALERT",
+    "archive_only_after": "CLOSED",
+    "emergency_can_mark_success": false
+  }
+}

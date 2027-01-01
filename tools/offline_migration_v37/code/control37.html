@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3.7 控制紀錄 / Control history</title>
+<style>
+body{max-width:860px;margin:5vh auto;padding:0 20px;background:#f5f5f1;color:#173837;font:16px/1.65 system-ui}button,select{font:inherit;padding:7px 12px;background:white;border:1px solid #266c64;border-radius:7px;color:inherit;margin:4px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#176355;color:white}section{padding:19px;background:white;border-radius:14px;margin:16px 0}h1,h2{line-height:1.25}small{color:#516663}b{color:#176355}
+</style>
+<small>V3.7 • 離線原型 / Offline prototype</small>
+<h1>查核歷程變長，提交能否維持穩定？</h1>
+<p>每筆請求都要保存嘗試、意圖和結果。能否減少重複掃描與寫入，同時讓中斷後的結果可追查？<br>Can we avoid repeated scans and writes while preserving durable attempts, intents and recovery evidence?</p>
+<section>
+<h2>實測結果 / Measured costs</h2>
+<label>額外嘗試與未決意圖 / Extra attempts &amp; intents
+<select id="group"></select></label>
+<table style="width:100%;text-align:left;line-height:2"><thead><tr><th>中位數 / Median</th><th>原版 / Old</th><th>新版 / New</th></tr></thead><tbody id="metrics"></tbody></table>
+<small>毫秒與檔案大小。控制檔位於 SQLite，業務端使用逐筆 WAL。查核包含新增的逐筆摘要比對。<br>Milliseconds and file size. SQLite control and WAL row storage. New full checks also verify record digests.</small>
+</section>
+<section>
+<h2>中斷後還能找回結果嗎？ / Can we recover?</h2>
+<p>記憶體示意，同一 ID 每次提交相同內容。重查完成前不可重送。<br>In-memory illustration. Same ID and request. Resolve uncertainty before retrying.</p>
+<div id="panel" aria-live="polite"></div><p id="free"></p>
+<h3>逐步演練 / Guided scenarios</h3><div id="tabs"></div><p id="hint"></p><div id="guide"></div>
+</section>
+<small>OFFLINE_ONLY · authorizes_merge=false · schema 3704</small>
+<script>
+const data=[{"history": 0, "intents": 0, "old": [2.070552, 1.666797, 1.668069, 0.098065, 0.61245, 7, 20.0], "next": [3.319709, 2.824551, 2.774105, 0.314857, 1.069175, 5, 28.0]}, {"history": 256, "intents": 0, "old": [2.522087, 2.158438, 2.155673, 1.218367, 0.790216, 7, 180.0], "next": [2.990705, 2.587622, 2.497982, 0.520776, 1.759092, 5, 132.0]}, {"history": 4094, "intents": 0, "old": [11.647579, 11.092939, 10.860769, 21.725606, 3.828271, 7, 2544.0], "next": [3.77405, 3.342893, 3.295052, 0.626957, 18.306309, 5, 1692.0]}, {"history": 4096, "intents": 0, "old": [11.020098, 10.47705, 10.349709, 21.535702, 4.155369, 7, 2552.0], "next": [4.926493, 3.456047, 3.576145, 0.646004, 21.112355, 5, 1696.0]}, {"history": 16384, "intents": 0, "old": [41.663538, 40.69798, 41.550814, 84.251927, 14.777179, 7, 10124.0], "next": [2.926714, 2.434672, 2.40219, 0.576692, 50.110677, 5, 6716.0]}, {"history": 0, "intents": 2048, "old": [6.758475, 5.790663, 5.712816, 0.09534, 1.121433, 7, 184.0], "next": [2.60811, 2.154801, 2.158939, 0.231799, 5.583394, 5, 228.0]}];
+const el=id=>document.getElementById(id);
+const labels=['送出 / Submit','提交前中斷 / Lose before commit','提交後中斷 / Lose reply','重查 / Recover','竄改紀錄 / Alter history','重設 / Reset'];
+const paths=[
+ ['重送 / Retry','同一操作只生效一次。 / Reuse the receipt.',[0,0]],
+ ['回滾 / Rollback','未提交時重查後再送。 / Retry a confirmed rollback.',[1,0,3,0]],
+ ['回覆遺失 / Lost reply','核對已提交的結果。 / Confirm a committed result.',[2,0,3,0]],
+ ['資料損壞 / Damage','紀錄不一致時停寫。 / Block on inconsistent history.',[0,4,0,3]]];
+const initial=()=>({generation:1,attempts:0,effects:0,waiting:false,damaged:false,intent:false,result:'就緒 / Ready'});
+function reduce(s,i){
+ if(i===5)return initial();
+ if(i===4||s.damaged)return {...s,damaged:true,result:'停寫 / Blocked'};
+ if(i===3)return s.waiting?{...s,generation:s.generation+1,waiting:false,result:s.effects?'已提交 / Committed':'未提交 / Rolled back'}:{...s,result:'無待查交易 / Nothing pending'};
+ const a={...s,attempts:s.attempts+1};
+ if(s.waiting)return {...a,result:'請先重查 / Pending'};
+ if(s.effects)return {...a,intent:false,result:'回傳收據 / Reused'};
+ if(i===0)return {...a,intent:false,effects:1,result:'已提交 / Committed'};
+ return {...a,intent:true,waiting:true,effects:Number(i===2),result:'結果未知 / Unknown'};
+}
+function showMetrics(){
+ const r=data[Number(el('group').value)];
+ el('metrics').innerHTML=['新增 / Append','重送 / Retry','衝突 / Conflict','前 32 筆 / First 32','完整查核 / Full check','控制交易數 / Commits','檔案大小 / KiB'].map((title,i)=>'<tr><td>'+title+'</td>'+[r.old,r.next].map(xs=>'<td>'+xs[i].toFixed(i<5?2:0)+(i<5?' ms':'')+'</td>').join('')+'</tr>').join('');
+}
+data.forEach((item,i)=>{let opt=document.createElement('option');opt.value=i;opt.textContent=item.history+' / '+item.intents;el('group').append(opt)});
+el('group').value='4';el('group').onchange=showMetrics;showMetrics();
+function button(id,name,click){const b=document.createElement('button');b.textContent=name;b.onclick=click;el(id).append(b);return b}
+let state,active,step;
+function draw(){
+ el('panel').innerHTML='<b>'+state.result+'</b><p>世代 / Generation '+state.generation+'　嘗試 / Attempts '+state.attempts+'　效果 / Effects '+state.effects+'<br>意圖 / Intent '+(state.intent?'✓':'—')+'　待查 / Pending '+(state.waiting?'✓':'—')+'　損壞 / Damaged '+(state.damaged?'✓':'—')+'</p>';
+ el('guide').replaceChildren();
+ paths[active][2].forEach((cmd,j)=>{const b=button('guide',(j<step?'✓ ':'')+(j+1)+'. '+labels[cmd],()=>{state=reduce(state,cmd);step++;draw()});b.disabled=j!==step});
+ button('guide','重新開始 / Restart',()=>select(active));
+}
+function select(i){state=initial();active=i;step=0;el('hint').textContent=paths[i][1];tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));draw()}
+labels.forEach((l,i)=>button('free',l,()=>{state=reduce(state,i);step=0;draw()}));
+const tabs=paths.map(([title],i)=>button('tabs',title,()=>select(i)));select(0);
+</script></html>

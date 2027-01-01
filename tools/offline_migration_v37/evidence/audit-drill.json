@@ -1,0 +1,104 @@
+{
+  "rejected": [
+    [
+      1,
+      "DELETE FROM attempts"
+    ],
+    [
+      1,
+      "UPDATE attempts SET body=x'00'"
+    ],
+    [
+      1,
+      "UPDATE attempts SET seal=x'00'"
+    ],
+    [
+      1,
+      "UPDATE attempts SET finished=1"
+    ],
+    [
+      1,
+      "UPDATE attempts SET finished=2"
+    ],
+    [
+      1,
+      "UPDATE attempts SET id='short'"
+    ],
+    [
+      1,
+      "UPDATE attempts SET id='ffffffffffffffffffffffffffffffff'"
+    ],
+    [
+      1,
+      "UPDATE attempts SET body='test'"
+    ],
+    [
+      129,
+      "DELETE FROM attempts"
+    ],
+    [
+      129,
+      "UPDATE attempts SET body=x'00'"
+    ],
+    [
+      129,
+      "UPDATE attempts SET seal=x'00'"
+    ],
+    [
+      129,
+      "UPDATE attempts SET finished=1"
+    ],
+    [
+      129,
+      "UPDATE attempts SET finished=2"
+    ],
+    [
+      129,
+      "UPDATE attempts SET id='short'"
+    ],
+    [
+      129,
+      "UPDATE attempts SET id='ffffffffffffffffffffffffffffffff'"
+    ],
+    [
+      129,
+      "UPDATE attempts SET body='test'"
+    ],
+    [
+      257,
+      "DELETE FROM attempts"
+    ],
+    [
+      257,
+      "UPDATE attempts SET body=x'00'"
+    ],
+    [
+      257,
+      "UPDATE attempts SET seal=x'00'"
+    ],
+    [
+      257,
+      "UPDATE attempts SET finished=1"
+    ],
+    [
+      257,
+      "UPDATE attempts SET finished=2"
+    ],
+    [
+      257,
+      "UPDATE attempts SET id='short'"
+    ],
+    [
+      257,
+      "UPDATE attempts SET id='ffffffffffffffffffffffffffffffff'"
+    ],
+    [
+      257,
+      "UPDATE attempts SET body='test'"
+    ]
+  ],
+  "extra": true,
+  "valid_seal_gap": true,
+  "empty": true,
+  "restored": true
+}

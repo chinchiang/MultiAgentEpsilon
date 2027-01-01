@@ -1,0 +1,5 @@
+/evidence/*
+!/evidence/audit.json
+!/evidence/audit-drill.json
+/s/
+/persistent-final/
