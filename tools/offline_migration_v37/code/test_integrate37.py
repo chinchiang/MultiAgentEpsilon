@@ -153,3 +153,117 @@ class Integration(unittest.TestCase):
             )
         self.assertFalse((root / "gate").exists())
         self.assertFalse((root / "db").exists())
+
+    def test_cutover_requires_complete_prefix_and_correct_carrier(self):
+        for store in (SQLite, RowSQLite):
+            with self.subTest(store=store.__name__), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                gate = Coordinator.create(root / "gate", "ledger", store(root / "a"))
+                refusal = gate.request("a", "revoke", "")
+                self.assertEqual(
+                    (refusal["outcome"], refusal["decision"]), ("COMMITTED", "BLOCK")
+                )
+                gate = move(gate, store(root / "b"), root / "out")
+                gate.request("b", "revoke", "y")
+                gate.request("c", "revoke", "z")
+                rows = gate.attempts()
+                displaced = gate.attempts()
+                displaced[2]["cutovers"] = displaced[1].pop("cutovers")
+                for check in (verify, replay):
+                    self.assertEqual(check(rows[::-1]), "PASS")
+                    for label, invalid in (
+                        ("missing", rows[1:]),
+                        ("displaced", displaced),
+                    ):
+                        with self.subTest(check=check.__name__, case=label):
+                            self.assertEqual(check(invalid), "FAIL")
+
+    def test_adjacent_cutovers_require_order_and_checkpoint_continuity(self):
+        from machine import digest
+
+        root = self.root
+        gate = Coordinator.create(root / "gate", "ledger", SQLite(root / "a"))
+        gate.request("a", "revoke", "x")
+        gate = move(gate, RowSQLite(root / "b"), root / "first")
+        gate = move(gate, SQLite(root / "c"), root / "second")
+        gate.request("b", "revoke", "y")
+        rows = gate.attempts()
+        for check in (verify, replay):
+            self.assertEqual(check(rows), "PASS")
+        inverted = gate.attempts()
+        inverted[-1]["cutovers"].reverse()
+        first, second = rows[-1]["cutovers"]
+        self.assertEqual(first["checkpoint"], second["source_checkpoint"])
+        second["source_checkpoint"] = first["source_checkpoint"]
+        second["record_digest"] = digest(
+            {k: v for k, v in second.items() if k != "record_digest"}
+        )
+        for check in (verify, replay):
+            for label, invalid in (("checkpoint", rows), ("order", inverted)):
+                with self.subTest(check=check.__name__, case=label):
+                    self.assertEqual(check(invalid), "FAIL")
+
+    def test_multiple_challenges_expire_at_cutover(self):
+        root = self.root
+        with Witness(root, "ORIGINAL") as witness:
+            gate = witness.start(SQLite(root / "a"))
+            for i in range(2):
+                self.assertEqual(
+                    gate.request(str(i), "challenge", "enter", now=1001 + i)[
+                        "decision"
+                    ],
+                    "OK",
+                )
+            self.assertEqual(len(gate.view()["challenges"]), 2)
+            gate = witness.attach(move(gate, RowSQLite(root / "b"), root / "out"))
+            self.assertFalse(gate.view()["challenges"])
+            self.assertEqual(rehearse(gate, witness, steps=1), "READY")
+            for check in (verify, replay):
+                self.assertEqual(check(gate.attempts()), "PASS")
+
+    def test_apply_can_consume_the_first_of_two_challenges(self):
+        root = self.root
+        with Witness(root, "ORIGINAL") as witness:
+            gate = witness.start(SQLite(root / "a"))
+            first = gate.request("one", "challenge", "enter", now=1001)["result"]
+            gate.request("two", "challenge", "enter", now=1002)
+            self.assertEqual(
+                gate.request("apply", "apply", witness.sign(gate, first), now=1003)[
+                    "decision"
+                ],
+                "OK",
+            )
+            self.assertFalse(gate.view()["challenges"])
+            for check in (verify, replay):
+                self.assertEqual(check(gate.attempts()), "PASS")
+
+    def test_trailing_cutovers_close_challenges_without_another_attempt(self):
+        root = self.root
+        with Witness(root, "EXTERNAL") as witness:
+            gate = witness.start(SQLite(root / "a"))
+            gate.request("unused", "challenge", "enter", now=1001)
+            self.assertEqual(verify(gate.attempts()), "INCONCLUSIVE")
+            gate = move(gate, RowSQLite(root / "b"), root / "first")
+            gate = move(gate, SQLite(root / "c"), root / "second")
+            rows = gate.attempts()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows, gate.attempt_page(0, 1)[0])
+            for check in (verify, replay):
+                self.assertEqual(check(rows), "PASS")
+            self.assertEqual(rows[-1]["trailing_cutovers"], gate.history())
+            witness.attach(gate)
+            self.assertEqual(rehearse(gate, witness, steps=1), "READY")
+            self.assertNotIn("trailing_cutovers", gate.attempts()[0])
+            self.assertEqual(replay(gate.attempts()), "PASS")
+
+    def test_empty_ledger_cutovers_can_be_checked_from_history(self):
+        root = self.root
+        gate = Coordinator.create(root / "gate", "ledger", SQLite(root / "a"))
+        gate = move(gate, RowSQLite(root / "b"), root / "out")
+        gate = move(gate, SQLite(root / "c"), root / "next")
+        self.assertEqual(gate.attempts(), [])
+        events = gate.history()
+        for check in (verify, replay):
+            self.assertEqual(check(events), "PASS")
+            self.assertEqual(check(events[::-1]), "FAIL")
+            self.assertEqual(check([]), "INCONCLUSIVE")

@@ -4,13 +4,13 @@
 
 # V3.7 離線遷移原型
 
-本目錄收錄獨立原型 `integrate37` 的 [程式快照](code/v37.py)。僅供合成資料演練，未接入正式執行流程。程式碼中的 `authorizes_merge` 維持 false。此分支保留已審查版本的行為。
+本目錄收錄獨立原型 `integrate37` 的 [程式快照](code/v37.py)。僅供合成資料演練，未接入正式執行流程。程式碼中的 `authorizes_merge` 維持 false。
 
-## 尚未解決的歷程查核問題
+## 歷程查核
 
-- P1　遺漏切換前已提交但業務拒絕的紀錄、切換事件位置錯誤或相鄰檢查點矛盾時，驗證和回放仍可能通過。
-- P2　切換前有多個未使用的簽署挑戰時，合法歷程可能被判為 FAIL。
-- P2　切換後尚無新嘗試時，最新切換只出現在 history()。僅傳入 attempts() 可能得到 INCONCLUSIVE。
+- 驗證與回放依 attempt_seq 核對切換前的完整嘗試序列，包括已提交的業務拒絕。連續切換之間若無嘗試，前後檢查點必須相符。
+- 多個簽署挑戰可同時存在。套用時依摘要配對，成功套用或切換後，剩餘挑戰失效。
+- 請重新讀取完整的 attempts()。最後一筆會附上後續的 trailing_cutovers。從未有過嘗試的帳本請改傳 history()。空清單仍回傳 INCONCLUSIVE。
 
 ## SQLite 驗證
 
@@ -20,13 +20,13 @@
 
 # V3.7 offline migration prototype
 
-This directory contains a [source snapshot](code/v37.py) of the standalone integrate37 prototype. It uses synthetic data and is isolated from production execution. The prototype keeps authorizes_merge false. This branch preserves the reviewed behavior.
+This directory contains a [source snapshot](code/v37.py) of the standalone integrate37 prototype. It uses synthetic data and is isolated from production execution. The prototype keeps authorizes_merge false.
 
-## Open history verification findings
+## History verification
 
-- P1　Verification and replay may accept a missing committed business refusal before cutover, a misplaced cutover event or contradictory adjacent checkpoints.
-- P2　Valid histories with multiple unconsumed signing challenges before cutover can return FAIL.
-- P2　Until the next attempt, the latest cutover appears only in history(). Supplying attempts() alone can return INCONCLUSIVE.
+- Verification and replay use attempt_seq to check the full prefix before cutover, including committed business refusals. Consecutive cutovers with no intervening attempt must have matching checkpoints.
+- Multiple signing challenges can coexist. Apply matches a challenge by digest. A successful apply or cutover invalidates the remaining challenges.
+- Read the full attempts() list again to include trailing_cutovers on its last row. For a ledger with no attempts, pass history() instead. An empty list still returns INCONCLUSIVE.
 
 ## SQLite verification
 
@@ -47,4 +47,4 @@ python argument_matrix.py
 | 來源 / Source | Git ID |
 |---|---|
 | 原型提交 / Prototype commit | `eac23c997b45e7aedc6036e11f9d4238cb7da6cb` |
-| code 目錄 / Source tree | `7b2e2ecc2e9b2af52656665328e59a14abeb62a7` |
+| 初始匯入的 code 目錄 / Initial source tree | `7b2e2ecc2e9b2af52656665328e59a14abeb62a7` |

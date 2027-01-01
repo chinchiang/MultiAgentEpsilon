@@ -22,8 +22,9 @@ class HistoryCases:
 
         new = move(g, self.target, self.root / "out", probe)
         self.assertEqual([r["transaction_outcome"] for r in seen], ["BUSY", "BUSY"])
-        self.assertEqual(new.attempts(), [original, *seen])
-        self.assertEqual(new.attempt_page(1, 2), (seen, 3))
+        expected = [seen[0], dict(seen[1], trailing_cutovers=new.history())]
+        self.assertEqual(new.attempts(), [original, *expected])
+        self.assertEqual(new.attempt_page(1, 2), (expected, 3))
         self.assertEqual(len(new.view()["audit"]), 1)
         self.assertFalse(new.unresolved())
         self.assertEqual(verify(new.attempts()), "PASS")

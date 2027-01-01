@@ -376,7 +376,7 @@ class Control:
 
 def attempts(db, key, after=0, limit=None):
     db.execute("BEGIN")
-    checked_gate(db, key, limit is None)
+    gate = checked_gate(db, key, limit is None)
     rows = []
     for seq, ident, raw, seal, finished, event, event_seal in db.execute(
         "SELECT a.seq,a.id,a.body,a.seal,a.finished,r.body,r.seal FROM attempts a LEFT JOIN recovery r ON r.attempt=a.id WHERE a.seq>? ORDER BY a.seq LIMIT ?",
@@ -390,19 +390,21 @@ def attempts(db, key, after=0, limit=None):
             ref = decode(event, event_seal)
             need(ref["attempt_id"] == ident)
             row["recovery_reference"] = ref
+        row["attempt_seq"] = seq
         rows.append(row)
         after = seq
-    # 同一讀取交易內，將切換事件附在下一筆嘗試。 / Join cutovers to the next attempt in the same read transaction.
+    # 尾端切換暫附於最後一筆，直到下一筆出現。 / Carry trailing cutovers on the final attempt until another arrives.
     first = after - len(rows)
     for raw, seal in db.execute(
         "SELECT body,seal FROM recovery WHERE attempt IS NULL ORDER BY seq"
     ):
         event = decode(raw, seal)
         position = event.get("after_attempt")
-        if (
-            event.get("action") == "CUTOVER"
-            and position is not None
-            and first <= position < after
-        ):
+        if event.get("action") != "CUTOVER" or position is None:
+            continue
+        need(type(position) is int and 0 <= position <= gate["started"])
+        if rows and position == after == gate["started"]:
+            rows[-1].setdefault("trailing_cutovers", []).append(event)
+        elif first <= position < after:
             rows[position - first].setdefault("cutovers", []).append(event)
     return rows, after

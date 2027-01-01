@@ -180,10 +180,22 @@ def search(rows, budget, order=None):
         return "INCONCLUSIVE"
 
 
+def only_cutovers(rows):
+    return bool(rows) and all(
+        r.get("action") == "CUTOVER" and "attempt_id" not in r for r in rows
+    )
+
+
 def verify(rows, budget=100000):
     try:
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             return "FAIL"
+        if only_cutovers(rows):
+            need(isinstance(rows[0]["ledger_id"], str) and rows[0]["ledger_id"])
+            if any(row["after_attempt"] != 0 for row in rows):
+                return "INCONCLUSIVE"
+            projected = project([], empty_cutovers=rows)
+            return "INCONCLUSIVE" if projected is None else search(projected, budget)
         for row in rows:
             need("transfer" not in row)
             need(type(row["generation"]) is int and row["generation"] > 0)
@@ -280,6 +292,18 @@ def replay(rows):
     status = verify(rows)
     if status != "PASS":
         return status
+    if only_cutovers(rows):
+        with TemporaryDirectory() as t:
+            try:
+                root = Path(t)
+                gate = Coordinator.create(
+                    root / "gate", rows[0]["ledger_id"], SQLite(root / "db")
+                )
+                for event in rows:
+                    gate = repeat_transfer(gate, event)
+                return "PASS"
+            except Refused:
+                return "FAIL"
     if any("action" in r for r in rows):
         return signed(rows, True)
     if any(r["response_ns"] is None and not r["recovery_reference"] for r in rows):

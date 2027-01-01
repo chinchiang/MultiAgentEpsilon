@@ -67,7 +67,13 @@ def order_signed(rows, budget):
                     {
                         k: v
                         for k, v in row.items()
-                        if k not in ("record_digest", "cutovers")
+                        if k
+                        not in (
+                            "record_digest",
+                            "cutovers",
+                            "attempt_seq",
+                            "trailing_cutovers",
+                        )
                     }
                 )
             )
@@ -102,7 +108,7 @@ def order_signed(rows, budget):
         for i, r in enumerate(items)
     ]
 
-    def schedule(todo, order, seen, revision=0, pending=None):
+    def schedule(todo, order, seen, revision=0, pending=frozenset()):
         nonlocal budget
         budget -= 1
         if budget < 0:
@@ -117,7 +123,7 @@ def order_signed(rows, budget):
                 if r["transfer"]["revision"] != revision + 1:
                     continue
                 # 切換使未使用的挑戰失效。 / A cutover invalidates an outstanding challenge.
-                result = schedule(todo - {i}, order + [r], seen, revision + 1, None)
+                result = schedule(todo - {i}, order + [r], seen, revision + 1)
                 if result:
                     return result
                 continue
@@ -143,14 +149,16 @@ def order_signed(rows, budget):
             else:
                 if r.get("receipt_replay"):
                     continue
-                if pending is None:
-                    if r["method"] != "challenge":
+                challenge = r["challenge_digest"]
+                need(isinstance(challenge, str) and challenge)
+                if r["method"] == "challenge":
+                    if challenge in pending:
                         continue
-                    outstanding = r["challenge_digest"]
+                    outstanding = pending | {challenge}
                 else:
-                    if r["method"] != "apply" or r["challenge_digest"] != pending:
+                    if challenge not in pending:
                         continue
-                    outstanding = None
+                    outstanding = frozenset()
                     next_revision += 1
                 if r["state_version"] != next_revision:
                     continue
@@ -169,10 +177,6 @@ def order_signed(rows, budget):
         ordered = schedule(set(range(len(items))), [], {})
     except TimeoutError:
         return None
-    if not any("transfer" in r for r in items) and len(
-        {r["operation_id"] for r in items if r.get("method") == "challenge"}
-    ) != len({r["operation_id"] for r in items if r.get("method") == "apply"}):
-        return None
     need(ordered)
     return ordered
 
@@ -182,17 +186,21 @@ def signed(rows, execute=False, budget=100000):
         ordered = order_signed(rows, budget)
         if ordered is None:
             return "INCONCLUSIVE"
-        unique = {}
-        for row in ordered:
-            if "transfer" not in row:
-                unique.setdefault(row["operation_id"], row)
-        rows = list(unique.values())
-        key = rows[0]["ledger_id"]
-        route = rows[0]["route"]
+        seen = set()
+        challenges = {}
+        first = next(row for row in ordered if "transfer" not in row)
+        key = first["ledger_id"]
+        route = first["route"]
         need(route in ("EXTERNAL", "ORIGINAL"))
         state = "NEW"
         tick = -1
-        for row in rows:
+        for row in ordered:
+            if "transfer" in row:
+                challenges.clear()
+                continue
+            if row["operation_id"] in seen:
+                continue
+            seen.add(row["operation_id"])
             need(tick <= row["at"])
             tick = row["at"]
             need(
@@ -202,10 +210,12 @@ def signed(rows, execute=False, budget=100000):
                 and row["transaction_outcome"] == "COMMITTED"
             )
             if row["method"] == "challenge":
-                q = row
+                challenges[row["challenge_digest"]] = row
                 need(row["semantic_result"] == "ISSUED")
                 need(row["request_digest"] == digest([key, "challenge", row["action"]]))
                 continue
+            q = challenges[row["challenge_digest"]]
+            challenges.clear()
             need(
                 row["method"] == "apply"
                 and row["challenge_digest"] == q["challenge_digest"]
@@ -225,10 +235,7 @@ def signed(rows, execute=False, budget=100000):
                 )
             need(row["semantic_result"] == expected)
             state = target
-        if rows[-1]["method"] == "challenge" and not any(
-            "transfer" in r and r["generation"] >= rows[-1]["generation"]
-            for r in ordered
-        ):
+        if challenges:
             return "INCONCLUSIVE"
         if execute:
             regenerate(ordered, route, state)

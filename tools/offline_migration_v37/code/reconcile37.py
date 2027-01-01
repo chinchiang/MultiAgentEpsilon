@@ -7,25 +7,58 @@ def revoke_result(arg):
     return ("OK", "REVOKED") if type(arg) is str and arg else ("BLOCK", "BLOCK")
 
 
-def transfers(group):
+def cutover_slots(ordered):
+    # 位置等於切換前的嘗試筆數。 / The position counts attempts before activation.
+    for position, row in enumerate(ordered):
+        need(row["attempt_seq"] == position + 1)
+        if position:
+            need(ordered[position - 1]["generation"] <= row["generation"])
+        if "trailing_cutovers" in row:
+            need(position + 1 == len(ordered))
+        if "cutovers" in row:
+            yield position, row["cutovers"]
+    if "trailing_cutovers" in ordered[-1]:
+        yield len(ordered), ordered[-1]["trailing_cutovers"]
+
+
+def transfers(group, empty_cutovers=None):
+    if empty_cutovers:
+        need(not group)
+        return check_transfers(
+            [], empty_cutovers[0]["ledger_id"], [(0, empty_cutovers)]
+        )
+    if not any("cutovers" in row or "trailing_cutovers" in row for row in group):
+        return {}
+    need(all(type(r["attempt_seq"]) is int for r in group))
+    ordered = sorted(group, key=lambda r: r["attempt_seq"])
+    return check_transfers(ordered, ordered[0]["ledger_id"], cutover_slots(ordered))
+
+
+def check_transfers(ordered, ledger_id, slots):
     moves = {}
-    for row in group:
-        need(isinstance(row.get("cutovers", []), list))
-        for event in row.get("cutovers", []):
-            need(
-                event["action"] == "CUTOVER" and event["ledger_id"] == row["ledger_id"]
-            )
+    for position, events in slots:
+        need(isinstance(events, list) and events)
+        previous = None
+        for event in events:
+            need(event["action"] == "CUTOVER" and event["ledger_id"] == ledger_id)
             need(
                 event["record_digest"]
                 == digest({k: v for k, v in event.items() if k != "record_digest"})
             )
-            need(type(event["after_attempt"]) is int and event["after_attempt"] >= 0)
-            gen = event["generation"]
             need(
-                type(gen) is int
-                and 1 < gen <= row["generation"]
-                and gen - 1 not in moves
+                type(event["after_attempt"]) is int
+                and event["after_attempt"] == position
             )
+            gen = event["generation"]
+            need(type(gen) is int and 1 < gen and gen - 1 not in moves)
+            if previous is not None:
+                need(gen == previous["generation"] + 1)
+                need(event["source_checkpoint"] == previous["checkpoint"])
+            previous = event
+            if position:
+                need(ordered[position - 1]["generation"] < gen)
+            if position < len(ordered):
+                need(gen <= ordered[position]["generation"])
             need(
                 all(
                     isinstance(event[k], str) and event[k]
@@ -36,7 +69,9 @@ def transfers(group):
             )
             need(
                 all(
-                    isinstance(event[k], str) and len(event[k]) == 64
+                    isinstance(event[k], str)
+                    and len(event[k]) == 64
+                    and all(c in "0123456789abcdef" for c in event[k])
                     for k in ("source_checkpoint", "checkpoint")
                 )
             )
@@ -47,8 +82,8 @@ def transfers(group):
     return moves
 
 
-def project(group):
-    moves = transfers(group)
+def project(group, *, empty_cutovers=None):
+    moves = transfers(group, empty_cutovers)
     if moves is None:
         return None
     active = []
