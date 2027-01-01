@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-TW"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>V3.6 • 離線演練 / Offline rehearsal</title>
+<style>body{max-width:850px;margin:6vh auto;padding:0 5%;color:#152b35;background:#f6f8f8;font:16px/1.65 system-ui}small{color:#006a62;letter-spacing:.09em}h1{line-height:1.25}button{border:1px solid #98b6b4;background:white;border-radius:7px;padding:.68em .9em;margin:4px;color:inherit;cursor:pointer}button:hover,button[aria-selected=true]{background:#006a62;color:white}button:disabled{opacity:.5;cursor:default}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));background:white;border-top:4px solid #006a62;padding:20px;gap:14px}dt{font-size:14px}dd{font-weight:650;margin:0}output{color:#006a62}section{margin-top:30px;border-top:1px solid #cadae0}a{color:inherit}</style>
+<small>V3.6　/　離線原型 • OFFLINE PROTOTYPE</small>
+<h1>回覆遺失，會重複寫入嗎？<br>Can a lost reply duplicate a write?</h1>
+<p>模擬一筆請求。觀察待核對狀態和業務效果次數。僅示意，無合併權限。<br>Simulate one request. Watch the pending state and effect count. Illustration only, no merge authority.</p>
+<dl id="info"></dl><output aria-live="polite" id="message"></output>
+<h3>自由操作 / Explore</h3><div id="actions"></div>
+<section><h3>情境導覽 / Walkthrough</h3><div id="tabs"></div><p id="hint"></p><div id="steps"></div></section>
+<script>
+const initial={pending:false,committed:false,received:false,note:"就緒 / Ready"};
+function transition(s,a){
+ const deny=()=>({...s,note:"條件不符，保持原狀 / Blocked, no change"});
+ if(a===6)return initial;
+ if(a===0&&!s.committed&&!s.pending)return {...s,pending:true,note:"已記錄待核對 / Intent recorded"};
+ if(a===1&&s.pending&&!s.committed)return {...s,committed:true,note:"交易已提交 / Committed"};
+ if(a===2&&s.pending&&s.committed)return {...s,pending:false,note:"收尾完成，尚未收到回覆 / Finished, reply outstanding"};
+ if(a===3&&!s.pending&&s.committed)return {...s,received:true,note:"已取得原始結果 / Retrieved original reply"};
+ if(a===4&&s.pending)return {...s,pending:false,note:s.committed?"確認已提交 / Confirmed commit":"確認未提交 / Confirmed rollback"};
+ if(a===5&&s.committed)return {...s,note:"同編號不同內容，拒絕 / Conflicting request rejected"};
+ return deny()
+}
+</script>
+<script>
+const labels=['提出請求 / Start','提交 / Commit','完成收尾 / Finish','重取結果 / Retrieve','核對並復原 / Reconcile','同編號改內容 / Conflict','重設 / Reset'];
+const tours=[['回覆遺失 / Lost reply','收尾後重取兩次，效果仍只有一次。 / Retrieve twice after finishing. One effect remains.',[0,1,2,3,3]],['提交後中斷 / Crash','先試著取回，核對後再取。 / Retrieve before and after reconciliation.',[0,1,3,4,3]],['請求衝突 / Conflict','改變內容後重送，原結果仍保留。 / A conflicting payload leaves the receipt intact.',[0,1,2,5,3]]];
+let state=initial;
+const el=id=>document.getElementById(id);
+function render(){el('info').innerHTML=['待核對 / Pending','業務效果 / Effects','收據 / Receipt','已收到 / Delivered'].map((x,i)=>'<div><dt>'+x+'</dt><dd>'+[state.pending?'是 Yes':'否 No',+state.committed,state.committed?'有 Saved':'無 None',state.received?'是 Yes':'否 No'][i]+'</dd></div>').join('');el('message').textContent=state.note}
+function button(id,label,fn){let b=document.createElement('button');b.textContent=label;b.onclick=fn;el(id).append(b);return b}
+labels.forEach((l,i)=>button('actions',l,()=>{state=transition(state,i);render();el('steps').replaceChildren();el('hint').textContent='請重新選擇情境 / Select a tour to restart'}));
+tours.forEach(([label,hint,steps],t)=>button('tabs',label,()=>{state=initial;render();Array.from(el('tabs').children).forEach((b,i)=>b.setAttribute('aria-selected',i===t));el('hint').textContent=hint;el('steps').replaceChildren();steps.forEach((a,i)=>{let b=button('steps',(i+1)+' '+labels[a],()=>{state=transition(state,a);render();b.disabled=true;if(b.nextSibling)b.nextSibling.disabled=false});b.disabled=i>0})}));el('tabs').firstChild.click()
+</script></html>

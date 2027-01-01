@@ -299,6 +299,166 @@ MultiAgentEpsilon/
 │   ├── test_trusted_publisher.py
 │   ├── test_verify_required_check.py
 │   └── test_workflow_contract.py
+├── tools/
+│   └── offline_migration_v37/
+│       ├── baseline/
+│       │   ├── contract.json
+│       │   ├── control37.py
+│       │   ├── domain37.py
+│       │   ├── guard.py
+│       │   ├── machine.py
+│       │   ├── monitor-v3.1.json
+│       │   ├── pg37.py
+│       │   ├── reconcile37.py
+│       │   ├── reliable.py
+│       │   ├── rows37.py
+│       │   ├── signed_history37.py
+│       │   ├── test37.py
+│       │   └── v37.py
+│       ├── before/
+│       │   ├── contract.json
+│       │   ├── control37.py
+│       │   ├── domain37.py
+│       │   ├── guard.py
+│       │   ├── machine.py
+│       │   ├── monitor-v3.1.json
+│       │   ├── pg37.py
+│       │   ├── reconcile37.py
+│       │   ├── reliable.py
+│       │   ├── rows37.py
+│       │   ├── signed_history37.py
+│       │   ├── test37.py
+│       │   └── v37.py
+│       ├── code/
+│       │   ├── formal/
+│       │   │   ├── Protocol.tla
+│       │   │   ├── Race.tla
+│       │   │   ├── recheck.py
+│       │   │   └── run.py
+│       │   ├── acceptance.py
+│       │   ├── audit37.html
+│       │   ├── audit37.md
+│       │   ├── audit_bench.py
+│       │   ├── audit_drill.py
+│       │   ├── caller.py
+│       │   ├── check37.py
+│       │   ├── check_parallel.py
+│       │   ├── compare_fifo37.py
+│       │   ├── contract.json
+│       │   ├── control37.html
+│       │   ├── control37.py
+│       │   ├── control_drill.py
+│       │   ├── crash.py
+│       │   ├── cutover_trials.py
+│       │   ├── demo.html
+│       │   ├── demo37.html
+│       │   ├── domain37.py
+│       │   ├── evidence37.py
+│       │   ├── exercise37.py
+│       │   ├── fair37.html
+│       │   ├── fair37.py
+│       │   ├── faults.py
+│       │   ├── fifo37.html
+│       │   ├── fifo37.py
+│       │   ├── fixtures.py
+│       │   ├── guard.py
+│       │   ├── history37.py
+│       │   ├── integrity_probe.py
+│       │   ├── layout.json
+│       │   ├── machine.py
+│       │   ├── measure_control.py
+│       │   ├── migration.py
+│       │   ├── monitor-v3.1.json
+│       │   ├── move37.py
+│       │   ├── mutate37.py
+│       │   ├── offline_migration.py
+│       │   ├── persist37.py
+│       │   ├── pg37.py
+│       │   ├── prior37.py
+│       │   ├── probe37.py
+│       │   ├── process_review37.py
+│       │   ├── reconcile37.py
+│       │   ├── red37.py
+│       │   ├── reliable.py
+│       │   ├── render_audit.py
+│       │   ├── requirements.in
+│       │   ├── requirements.lock
+│       │   ├── rows37.py
+│       │   ├── run.py
+│       │   ├── signed37.py
+│       │   ├── signed_history37.py
+│       │   ├── signer.py
+│       │   ├── storage37.html
+│       │   ├── stress.py
+│       │   ├── summarize_control.py
+│       │   ├── summarize_fair37.py
+│       │   ├── summarize_fifo37.py
+│       │   ├── test37.py
+│       │   ├── test_acceptance37.py
+│       │   ├── test_admission37.py
+│       │   ├── test_argument_history37.py
+│       │   ├── test_boundaries.py
+│       │   ├── test_cli.py
+│       │   ├── test_cli37.py
+│       │   ├── test_command_contracts.py
+│       │   ├── test_consistency.py
+│       │   ├── test_contracts.py
+│       │   ├── test_diff37.py
+│       │   ├── test_drain37.py
+│       │   ├── test_edges36.py
+│       │   ├── test_extra37.py
+│       │   ├── test_failure.py
+│       │   ├── test_faults.py
+│       │   ├── test_faults37.py
+│       │   ├── test_guard.py
+│       │   ├── test_history37.py
+│       │   ├── test_history_intent37.py
+│       │   ├── test_integrate37.py
+│       │   ├── test_intent37.py
+│       │   ├── test_lab.py
+│       │   ├── test_load36.py
+│       │   ├── test_model36.py
+│       │   ├── test_move37.py
+│       │   ├── test_operations.py
+│       │   ├── test_pg37.py
+│       │   ├── test_priority37.py
+│       │   ├── test_queue37.py
+│       │   ├── test_recovery37.py
+│       │   ├── test_recovery_edges.py
+│       │   ├── test_repairs.py
+│       │   ├── test_review37.py
+│       │   ├── test_runs36.py
+│       │   ├── test_signed37.py
+│       │   ├── test_signed_fence37.py
+│       │   ├── test_storage_contracts.py
+│       │   ├── test_submit37.py
+│       │   ├── test_upgrade.py
+│       │   ├── test_v36.py
+│       │   └── v37.py
+│       ├── evidence/
+│       │   ├── audit-drill.json
+│       │   └── audit.json
+│       ├── previous/
+│       │   ├── contract.json
+│       │   ├── control37.py
+│       │   ├── domain37.py
+│       │   ├── guard.py
+│       │   ├── machine.py
+│       │   ├── monitor-v3.1.json
+│       │   ├── pg37.py
+│       │   ├── reconcile37.py
+│       │   ├── reliable.py
+│       │   ├── rows37.py
+│       │   ├── signed_history37.py
+│       │   ├── test37.py
+│       │   └── v37.py
+│       ├── .gitignore
+│       ├── README.md
+│       ├── argument_matrix.py
+│       ├── cutover_matrix.py
+│       ├── matrix.py
+│       ├── signed_retry.py
+│       └── sqlite_verify.py
 ├── .env.example
 ├── .gitattributes
 ├── .gitignore

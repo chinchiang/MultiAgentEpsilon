@@ -1,0 +1,63 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3.7 帳本讀寫 / Ledger I/O</title>
+<style>
+body{max-width:840px;margin:5vh auto;padding:0 20px;background:#f6f5ef;color:#162e30;font:16px/1.6 system-ui}button,select{font:inherit;padding:7px 12px;background:white;border:1px solid #176355;border-radius:8px;color:#17483c;margin:4px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#176355;color:white}section{padding:18px;background:#fff;border-radius:14px;margin:16px 0}h1,h2{line-height:1.25}small{color:#536563}b{color:#176355}meter{width:100%}
+</style>
+<small>V3.7 • 離線原型 / Offline prototype</small>
+<h1>帳本越大，每筆操作要讀寫多少資料？</h1>
+<p>能否只處理這筆操作需要的收據、稽核與撤銷資料，同時維持重送、衝突及復原規則？<br>Can we limit each operation to the records it needs while preserving retries, conflict checks and recovery?</p>
+<section>
+<h2>實測讀寫量與延遲 / Measurements</h2>
+<label>配置 / Database <select id="config"><option>DELETE</option><option>WAL</option><option>SERIALIZABLE</option><option>READ COMMITTED</option></select></label>
+<label>原有筆數 / Prior records <select id="prior"><option>0</option><option>128</option><option selected>1024</option></select></label>
+<label>操作 / Request <select id="action"><option value="append">新增 / Append</option><option value="retry">同內容重送 / Retry</option><option value="conflict">同 ID 衝突 / Conflict</option></select></label>
+<div id="comparison" aria-live="polite"></div>
+<small>七次配對的延遲中位數與範圍。讀寫只計業務資料庫 JSON 欄位的位元組。<br>Median and range over seven matched trials. Bytes cover business JSON fields only.</small>
+</section>
+<section><h2>操作 A 會執行幾次？ / How many effects for A?</h2>
+<p>以下是獨立的記憶體示意。所有請求共用 ID A。<br>Separate in-memory model. Requests share ID A.</p>
+<div id="status" aria-live="polite"></div><div id="free"></div>
+<h3>逐步演練 / Walkthrough</h3><nav id="tabs"></nav><p id="hint"></p><div id="guide"></div></section>
+<small>OFFLINE_ONLY · authorizes_merge=false · 7e5db40 → rows37-v1</small>
+<script>
+const records=[{"config":"DELETE","prior":0,"kind":"snapshot","append":{"read":331,"write":672,"median":1.385312,"low":1.347614,"high":1.66644},"retry":{"read":672,"write":0,"median":1.150037,"low":1.064102,"high":1.71071},"conflict":{"read":672,"write":0,"median":1.135712,"low":1.05181,"high":1.662723}},{"config":"DELETE","prior":0,"kind":"rows","append":{"read":386,"write":840,"median":1.733922,"low":1.557984,"high":1.848498},"retry":{"read":835,"write":0,"median":1.372499,"low":1.173971,"high":1.455249},"conflict":{"read":835,"write":0,"median":1.188336,"low":1.15714,"high":1.411279}},{"config":"DELETE","prior":128,"kind":"snapshot","append":{"read":48501,"write":48846,"median":2.806569,"low":2.724181,"high":2.997624},"retry":{"read":48846,"write":0,"median":1.675216,"low":1.603356,"high":1.866811},"conflict":{"read":48846,"write":0,"median":1.674184,"low":1.599419,"high":2.12064}},{"config":"DELETE","prior":128,"kind":"rows","append":{"read":513,"write":850,"median":1.754419,"low":1.682309,"high":1.862324},"retry":{"read":845,"write":0,"median":1.263712,"low":1.223099,"high":1.31212},"conflict":{"read":845,"write":0,"median":1.210647,"low":1.162239,"high":1.325364}},{"config":"DELETE","prior":1024,"kind":"snapshot","append":{"read":387240,"write":387587,"median":13.90218,"low":12.876257,"high":14.753038},"retry":{"read":387587,"write":0,"median":6.103756,"low":5.463819,"high":6.407223},"conflict":{"read":387587,"write":0,"median":5.915225,"low":5.351296,"high":6.16195}},{"config":"DELETE","prior":1024,"kind":"rows","append":{"read":516,"write":855,"median":2.028585,"low":1.839222,"high":2.345346},"retry":{"read":850,"write":0,"median":1.240751,"low":1.203454,"high":1.51171},"conflict":{"read":850,"write":0,"median":1.187685,"low":1.138567,"high":1.359175}},{"config":"WAL","prior":0,"kind":"snapshot","append":{"read":331,"write":672,"median":1.76058,"low":1.59439,"high":2.48556},"retry":{"read":672,"write":0,"median":1.614456,"low":1.411369,"high":2.797984},"conflict":{"read":672,"write":0,"median":1.52231,"low":1.350349,"high":2.229577}},{"config":"WAL","prior":0,"kind":"rows","append":{"read":386,"write":840,"median":2.24812,"low":1.956363,"high":2.500847},"retry":{"read":835,"write":0,"median":1.746415,"low":1.470245,"high":2.518719},"conflict":{"read":835,"write":0,"median":1.717162,"low":1.532228,"high":2.195615}},{"config":"WAL","prior":128,"kind":"snapshot","append":{"read":48501,"write":48846,"median":3.976713,"low":3.608458,"high":4.700691},"retry":{"read":48846,"write":0,"median":2.435138,"low":2.191589,"high":2.6189},"conflict":{"read":48846,"write":0,"median":2.34175,"low":2.199643,"high":2.652842}},{"config":"WAL","prior":128,"kind":"rows","append":{"read":513,"write":850,"median":2.38059,"low":2.290527,"high":2.814824},"retry":{"read":845,"write":0,"median":1.813425,"low":1.685815,"high":2.127283},"conflict":{"read":845,"write":0,"median":1.703297,"low":1.626939,"high":1.860901}},{"config":"WAL","prior":1024,"kind":"snapshot","append":{"read":387240,"write":387587,"median":14.871042,"low":13.218166,"high":16.253819},"retry":{"read":387587,"write":0,"median":5.923861,"low":5.545397,"high":6.907216},"conflict":{"read":387587,"write":0,"median":6.004095,"low":5.533345,"high":16.536941}},{"config":"WAL","prior":1024,"kind":"rows","append":{"read":516,"write":855,"median":2.217946,"low":1.933322,"high":3.795506},"retry":{"read":850,"write":0,"median":1.429071,"low":1.338839,"high":2.44688},"conflict":{"read":850,"write":0,"median":1.402393,"low":1.280503,"high":2.193052}},{"config":"SERIALIZABLE","prior":0,"kind":"snapshot","append":{"read":331,"write":672,"median":7.019369,"low":4.891255,"high":8.155592},"retry":{"read":672,"write":0,"median":6.358245,"low":4.758586,"high":8.66403},"conflict":{"read":672,"write":0,"median":5.654454,"low":4.507652,"high":8.016581}},{"config":"SERIALIZABLE","prior":0,"kind":"rows","append":{"read":386,"write":840,"median":8.208548,"low":7.39063,"high":9.127368},"retry":{"read":835,"write":0,"median":6.164685,"low":5.256605,"high":14.50459},"conflict":{"read":835,"write":0,"median":6.70458,"low":5.331771,"high":7.536714}},{"config":"SERIALIZABLE","prior":128,"kind":"snapshot","append":{"read":48501,"write":48846,"median":11.955576,"low":9.627721,"high":14.241346},"retry":{"read":48846,"write":0,"median":6.975541,"low":6.091073,"high":11.541669},"conflict":{"read":48846,"write":0,"median":6.837631,"low":6.234852,"high":7.932169}},{"config":"SERIALIZABLE","prior":128,"kind":"rows","append":{"read":513,"write":850,"median":11.137428,"low":10.38011,"high":15.050106},"retry":{"read":845,"write":0,"median":7.985845,"low":6.649712,"high":10.230089},"conflict":{"read":845,"write":0,"median":7.22985,"low":6.06779,"high":7.825225}},{"config":"SERIALIZABLE","prior":1024,"kind":"snapshot","append":{"read":387240,"write":387587,"median":34.234202,"low":30.217625,"high":38.338116},"retry":{"read":387587,"write":0,"median":13.253192,"low":11.851278,"high":15.052983},"conflict":{"read":387587,"write":0,"median":13.28591,"low":12.125524,"high":14.713429}},{"config":"SERIALIZABLE","prior":1024,"kind":"rows","append":{"read":516,"write":855,"median":12.183579,"low":10.039897,"high":14.218605},"retry":{"read":850,"write":0,"median":7.894701,"low":6.729928,"high":8.191678},"conflict":{"read":850,"write":0,"median":7.874616,"low":6.40507,"high":12.547567}},{"config":"READ COMMITTED","prior":0,"kind":"snapshot","append":{"read":331,"write":672,"median":6.355772,"low":5.728229,"high":28.251899},"retry":{"read":672,"write":0,"median":5.355234,"low":5.135147,"high":5.493935},"conflict":{"read":672,"write":0,"median":5.302199,"low":5.009991,"high":5.680362}},{"config":"READ COMMITTED","prior":0,"kind":"rows","append":{"read":386,"write":840,"median":8.829942,"low":8.599294,"high":9.157924},"retry":{"read":835,"write":0,"median":6.436567,"low":5.872729,"high":30.946026},"conflict":{"read":835,"write":0,"median":6.204138,"low":6.023211,"high":26.261562}},{"config":"READ COMMITTED","prior":128,"kind":"snapshot","append":{"read":48501,"write":48846,"median":9.437439,"low":8.788878,"high":9.872746},"retry":{"read":48846,"write":0,"median":6.198638,"low":5.761007,"high":16.32896},"conflict":{"read":48846,"write":0,"median":6.43803,"low":5.5463,"high":6.80293}},{"config":"READ COMMITTED","prior":128,"kind":"rows","append":{"read":513,"write":850,"median":9.029933,"low":8.505846,"high":17.102817},"retry":{"read":845,"write":0,"median":6.816154,"low":6.35489,"high":26.155983},"conflict":{"read":845,"write":0,"median":6.727143,"low":6.191275,"high":8.670694}},{"config":"READ COMMITTED","prior":1024,"kind":"snapshot","append":{"read":387240,"write":387587,"median":31.252371,"low":25.386223,"high":36.604351},"retry":{"read":387587,"write":0,"median":11.599065,"low":10.294879,"high":14.190938},"conflict":{"read":387587,"write":0,"median":12.355551,"low":10.648077,"high":13.660089}},{"config":"READ COMMITTED","prior":1024,"kind":"rows","append":{"read":516,"write":855,"median":9.778927,"low":9.241586,"high":10.944042},"retry":{"read":850,"write":0,"median":6.552397,"low":6.159648,"high":7.475756},"conflict":{"read":850,"write":0,"median":6.243861,"low":5.930504,"high":13.110417}}];
+const byId=id=>document.getElementById(id);
+function comparison(config,prior,action){
+ const rows=records.filter(s=>s.config===config&&s.prior===prior).map(s=>s[action]);
+ const scale=Math.max(...rows.map(r=>r.read+r.write));
+ return rows.map((r,i)=>'<p><b>'+['完整快照 / Snapshot','逐筆儲存 / Rows'][i]+'</b>　'+r.median.toFixed(2)+' ms ('+r.low.toFixed(2)+'–'+r.high.toFixed(2)+')</p><meter max="'+scale+'" value="'+(r.read+r.write)+'"></meter><div>讀 / Read '+r.read.toLocaleString()+' B　寫 / Write '+r.write.toLocaleString()+' B</div>').join('')+'<p>延遲比（快照 ÷ 逐筆） / Latency ratio　<b>'+(rows[0].median/rows[1].median).toFixed(2)+'×</b></p>';
+}
+const fresh=()=>({receipt:null,blocked:false,generation:1,message:'就緒 / Ready'});
+const labels=['送出 X / Send X','送出 Y / Send Y','X 提交後斷線 / Lose X reply','重查 / Reconcile','重設 / Reset'];
+function reduce(old,i){
+ if(i===4)return fresh();
+ if(i===3)return old.blocked?{...old,blocked:false,generation:old.generation+1,message:'確認已提交 / Commit confirmed'}:{...old,message:'無待查交易 / Nothing pending'};
+ if(old.blocked)return {...old,message:'隔離中，請重查 / Quarantined'};
+ const value=i===1?'Y':'X';
+ if(old.receipt)return {...old,message:old.receipt===value?'沿用收據 / Receipt reused':'拒絕衝突 / Conflict'};
+ return {...old,receipt:value,blocked:i===2,message:i===2?'回覆遺失 / Reply lost':'已提交 / Committed'};
+}
+const scenarios=[
+ ['重送 / Retry','重送 X，核對效果數。 / Retry X and check the count.',[0,0]],
+ ['衝突 / Conflict','用同一 ID 改送 Y。 / Change the payload to Y.',[0,1]],
+ ['復原 / Recovery','回覆遺失後先嘗試寫入，再重查。 / Try writing before rechecking.',[2,0,3,0]]];
+function refresh(){byId('comparison').innerHTML=comparison(byId('config').value,Number(byId('prior').value),byId('action').value)}
+for(const id of ['config','prior','action'])byId(id).onchange=refresh;
+function button(parent,label,click){
+ const b=document.createElement('button');b.textContent=label;b.onclick=click;byId(parent).append(b);return b;
+}
+let state=fresh(),active=0,step=0;
+function draw(){
+ byId('status').innerHTML='<b>'+state.message+'</b><p>世代 / Generation '+state.generation+'　隔離 / Quarantine '+(state.blocked?'✓':'—')+'　收據 / Receipt '+(state.receipt||'—')+'<br>效果 / Effects '+Number(!!state.receipt)+'　稽核 / Audit '+Number(!!state.receipt)+'</p>';
+ byId('guide').replaceChildren();
+ scenarios[active][2].forEach((id,i)=>{
+ const b=button('guide',(i<step?'✓ ':'')+(i+1)+'. '+labels[id],()=>{state=reduce(state,id);step++;draw()});b.disabled=i!==step});
+ button('guide','重新開始 / Restart',()=>select(active));
+}
+function select(i){
+ active=i;step=0;state=fresh();tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j));byId('hint').textContent=scenarios[i][1];draw();
+}
+labels.forEach((v,i)=>button('free',v,()=>{state=reduce(state,i);step=0;draw()}));
+const tabs=scenarios.map(([name],i)=>button('tabs',name,()=>select(i)));
+refresh();select(0);
+</script></html>

@@ -1,0 +1,9 @@
+[
+  "CREATE TABLE audit(id INTEGER PRIMARY KEY,state TEXT,next_state TEXT,result TEXT,error_type TEXT,actor TEXT,action TEXT,tick INTEGER,evidence_sha256 TEXT,authority_sha256 TEXT,observed INTEGER,routine_at INTEGER,first_read INTEGER,second_read INTEGER,alert INTEGER)",
+  "CREATE TABLE guard_marker(id INTEGER PRIMARY KEY CHECK(id=1), token TEXT NOT NULL)",
+  "CREATE TABLE operations(operation_id TEXT PRIMARY KEY NOT NULL, request_digest TEXT NOT NULL, audit_id INTEGER UNIQUE NOT NULL REFERENCES audit(id))",
+  "CREATE TABLE revoked(serial TEXT PRIMARY KEY)",
+  "CREATE TABLE run(id INTEGER PRIMARY KEY, identity TEXT, state TEXT, seq INTEGER, pending TEXT, bound TEXT, outcome TEXT, released INTEGER, tick INTEGER, pause TEXT)",
+  "CREATE TABLE used(serial TEXT PRIMARY KEY)",
+  "CREATE TABLE gate(id INTEGER PRIMARY KEY CHECK(id=1),identity TEXT NOT NULL, last TEXT NOT NULL,pending TEXT)"
+]
