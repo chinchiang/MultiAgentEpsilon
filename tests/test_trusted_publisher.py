@@ -5,7 +5,6 @@ import io
 import json
 import os
 import stat
-import tempfile
 import urllib.error
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -17,9 +16,11 @@ from security_harness import guard_evidence, trusted_publisher as publisher
 from security_harness.github_trust import HeadPush, parse_time as publisher_time
 from security_harness.results import result, subject_digest
 from security_harness.github_readonly import GitHubReader
-from tests.dependency_evidence import clean_evidence
-from tests.image_evidence import clean_image_evidence
-from tests.isolation_evidence import clean_isolation
+from security_harness import dependencies, image_scan
+from security_harness.preflight import parse_lock
+from security_harness.runtime_images import TEST_ONLY, runtime_digests
+from tests.image_evidence import clean_image_evidence, database_fixture, report as image_report
+from tests.isolation_evidence import alpine_rows, clean_isolation
 from tests.fake_github import FakeGitHub
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,12 +80,42 @@ def bundle():
                       "history_blobs": 1, "unsupported_files": 0, "history_head": "b"*40}, "findings": []}),
                result("AUTH", "COMPLETED", "test", len(policy["gate_contracts"]["AUTH"]["case_ids"]), 0, subject, "f"*64, "synthetic", run_id=run_id,
                       cases=[{"case": n, "passed": True} for n in policy["gate_contracts"]["AUTH"]["case_ids"]])]
-    records[0]["packages"], records[0]["sca"] = clean_evidence(23, now)
+    inputs = runtime_digests(ROOT)
+    lock = ROOT / "requirements.lock"
+    tools = ROOT / "security/tools.lock.json"
+    records[0]["packages"] = [{"name": r["name"], "version": r["version"], "approved_hashes": sorted(r["hashes"])}
+                              for r in parse_lock(lock)]
+    records[0]["sca"] = dependencies.scan(lock, fetch=lambda *_: {}, now=now)
     records[2]["isolation"] = clean_isolation(records[0]["sca"]["lock_sha256"])
-    with tempfile.TemporaryDirectory() as directory:
-        records[0]["image_pins"], records[0]["images"] = clean_image_evidence(directory, now=now)
+    records[0]["image_pins"] = image_scan.pinned_images(tools)
+    records[0]["images"] = image_scan.scan(tools, runner=image_report, now=now, database=database_fixture(now))
     for record in records:
         record["created_at"] = now.isoformat()
+    build_id = "33333333-3333-4333-8333-333333333333"
+    prefix = f"trusted/artifacts/{build_id}/"
+    build = {"schema_version": 3, "operation": "runtime-build", "decision": "ALLOW", "execution": "COMPLETED",
+             "errors": [], "run_id": build_id, "full_lock_sha256": records[0]["sca"]["lock_sha256"],
+             "build_inputs": inputs,
+             "ci_run_id": 100, "ci_run_attempt": 1}
+    built = {"trusted/artifacts/runtime-build-latest.txt": (build_id+"\n").encode()}
+    isolation = records[2]["isolation"]
+    isolation["database"]["image_id"] = "sha256:" + "b"*64
+    for role, identifier in (("runtime", isolation["image_id"]), ("database", isolation["database"]["image_id"])):
+        rows = alpine_rows(role, json.loads((ROOT / "security/tools.lock.json").read_text()))
+        if role == "runtime":
+            rows.extend({"name": p["name"], "type": "library", "version": p["version"],
+                         "purl": "pkg:pypi/" + p["name"] + "@" + p["version"]} for p in records[0]["packages"]
+                        if p["name"] not in TEST_ONLY)
+        raw = json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1,
+                          "metadata": {"component": {"type": "container", "name": identifier}},
+                          "components": rows}).encode()
+        built[prefix + f"sbom-{role}.cdx.json"] = raw
+        build[role + "_image_id"] = identifier
+        build[role + "_sbom_sha256"] = hashlib.sha256(raw).hexdigest()
+    built[prefix+"report.json"] = json.dumps(build).encode()
+    isolation["build_report_sha256"] = hashlib.sha256(built[prefix+"report.json"]).hexdigest()
+    built[prefix+"database-start.json"] = json.dumps({"build_report_sha256": isolation["build_report_sha256"],
+                                                      "image_id": isolation["database"]["image_id"]}).encode()
     report = {"schema_version": 3, "operation": "security", "variant": "fixed", "run_id": run_id,
               "execution": "COMPLETED", "decision": "ALLOW", "errors": [], "subject_digest": subject,
               "evaluator_digest": settings["evaluator_digest"], "policy_digest": "f"*64, "records": records,
@@ -119,6 +150,7 @@ def bundle():
     for case in negative["records"][2]["cases"]:
         case["passed"] = case["case"] not in seeded
     files[f"trusted/artifacts/{negative_id}/report.json"] = json.dumps(negative).encode()
+    files.update(built)
     return {"settings": settings, "gate_policy": policy, "pr": pr, "run": run, "newer_runs": [run],
             "jobs": jobs, "files": files, "reviews": [review], "permissions": {"reviewer": "write"},
             "subject": subject, "now": now, "push": push}
@@ -730,7 +762,14 @@ def publishable_repository(bundle, tmp_path, monkeypatch):
                     attestation_verifier_sha256=hashlib.sha256(verifier.read_bytes()).hexdigest())
     monkeypatch.setattr(publisher, "open_config", lambda path, owner: os.open(path, os.O_RDONLY))
     real_fstat = os.fstat
-    monkeypatch.setattr(publisher.os, "fstat", lambda fd: os.stat_result([*real_fstat(fd)][:4] + [0] + [*real_fstat(fd)][5:]))
+
+    def verifier_owner(fd):
+        info = real_fstat(fd)
+        if os.path.samestat(info, verifier.stat()):
+            return os.stat_result([*info[:4], 0, *info[5:]])
+        return info
+
+    monkeypatch.setattr(publisher.os, "fstat", verifier_owner)
     statement = {"predicateType": "https://slsa.dev/provenance/v1", "subject": [{"digest": {"sha256": digest}}],
                  "predicate": {"runDetails": {"metadata": {
                      "invocationId": "https://github.com/owner/repo/actions/runs/100/attempts/1"}}}}
@@ -911,4 +950,154 @@ def test_publication_requires_matching_scan_database_and_full_lock(bundle, varia
     mutate_json(bundle, path, change)
     code = "FULL_LOCK_MISMATCH" if field == "full_lock" else "IMAGE_DATABASE_CHANGED"
     with pytest.raises(publisher.Denied, match=f"^{code}$"):
+        publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("role", ["runtime", "database"])
+@pytest.mark.parametrize("change", ["missing", "moved", "changed", "wrong-image", "oversized"])
+def test_publisher_requires_both_build_inventories(bundle, role, change):
+    files = bundle["files"]
+    path = next(k for k in files if k.endswith(f"/sbom-{role}.cdx.json"))
+    if change == "missing":
+        del files[path]
+    elif change == "moved":
+        files["trusted/artifacts/other/" + path.split("/")[-1]] = files.pop(path)
+    elif change == "changed":
+        files[path] += b" "
+    elif change == "oversized":
+        files[path] = b"x" * (8 * 1024**2 + 1)
+    else:
+        mutate_json(bundle, path, lambda doc: doc["metadata"]["component"].update(name="sha256:"+"c"*64))
+        build = path.rsplit("/", 1)[0] + "/report.json"
+        mutate_json(bundle, build, lambda report: report.update({role+"_sbom_sha256": hashlib.sha256(files[path]).hexdigest()}))
+    with pytest.raises(publisher.Denied, match="ARTIFACT_ENTRY|BUILD_EVIDENCE|EVIDENCE_FILE_MISSING"):
+        bundle["files"] = publisher.unpack_evidence(zipped_files(files))
+        publisher.validate_bundle(**bundle)
+
+
+def zipped_files(files):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as evidence:
+        for name, content in files.items():
+            evidence.writestr(name, content)
+    return archive.getvalue()
+
+
+@pytest.mark.parametrize("report", ["11111111", "22222222"])
+@pytest.mark.parametrize("role", ["runtime", "database"])
+def test_both_authorization_runs_use_the_inventoried_images(bundle, report, role):
+    def change(data):
+        isolation = next(r for r in data["records"] if r["gate"] == "AUTH")["isolation"]
+        target = isolation if role == "runtime" else isolation["database"]
+        target["image_id"] = "sha256:" + "c"*64
+    path = next(p for p in bundle["files"] if report in p and p.endswith("/report.json"))
+    mutate_json(bundle, path, change)
+    with pytest.raises(publisher.Denied, match="BUILD_EVIDENCE"):
+        publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("change", ["skipped", "duplicate", "late"])
+def test_inventory_must_precede_database_start(bundle, change):
+    steps = bundle["jobs"][0]["steps"]
+    step = next(s for s in steps if s["name"] == "Verify built image inventories")
+    if change == "skipped":
+        step["conclusion"] = "skipped"
+    elif change == "duplicate":
+        steps.append(step.copy())
+    else:
+        steps.remove(step)
+        steps.append(step)
+    with pytest.raises(publisher.Denied, match="REQUIRED_STEP_INCOMPLETE"):
+        publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("change", ["attempt", "run", "receipt", "report", "failed-build", "missing-package", "tools",
+                                    "missing-input", "wrong-input", "missing-apk", "wrong-apk", "wrong-os",
+                                    "arch", "distro"])
+def test_publisher_binds_the_build_to_one_attempt_and_both_runs(bundle, change):
+    files = bundle["files"]
+    prefix = "trusted/artifacts/" + files["trusted/artifacts/runtime-build-latest.txt"].decode().strip() + "/"
+    if change == "receipt":
+        mutate_json(bundle, prefix+"database-start.json", lambda item: item.update(image_id="sha256:"+"c"*64))
+    elif change == "report":
+        files[prefix+"report.json"] += b" "
+    else:
+        build = json.loads(files[prefix+"report.json"])
+        if change == "missing-input":
+            del build["build_inputs"]["server_sha256"]
+        elif change == "wrong-input":
+            build["build_inputs"]["builder_sha256"] = "c"*64
+        elif change in ("missing-apk", "wrong-apk", "wrong-os", "arch", "distro"):
+            inventory = prefix+"sbom-database.cdx.json"
+            rows = json.loads(files[inventory])
+            if change == "missing-apk":
+                rows["components"].pop()
+            elif change == "wrong-apk":
+                row = next(r for r in rows["components"] if r["name"] == "busybox")
+                row["purl"] = row["purl"].replace("@" + row["version"] + "?", "@0.0-r0?")
+                row["version"] = "0.0-r0"
+            elif change in ("arch", "distro"):
+                row = next(r for r in rows["components"] if r["name"] == "busybox")
+                old, new = ("x86_64", "aarch64") if change == "arch" else ("3.25.1", "3.24.0")
+                row["purl"] = row["purl"].replace(old, new)
+            else:
+                rows["components"][0]["name"] = "other"
+            files[inventory] = json.dumps(rows).encode()
+            build["database_sbom_sha256"] = hashlib.sha256(files[inventory]).hexdigest()
+        elif change == "missing-package":
+            inventory = prefix+"sbom-runtime.cdx.json"
+            mutate_json(bundle, inventory, lambda item: item["components"].pop())
+            build["runtime_sbom_sha256"] = hashlib.sha256(files[inventory]).hexdigest()
+        elif change == "tools":
+            build["build_inputs"]["tools_sha256"] = "c"*64
+        elif change == "failed-build":
+            build["decision"] = "BLOCK"
+        else:
+            build["ci_run_attempt" if change == "attempt" else "ci_run_id"] += 1
+        files[prefix+"report.json"] = json.dumps(build).encode()
+        digest = hashlib.sha256(files[prefix+"report.json"]).hexdigest()
+        mutate_json(bundle, prefix+"database-start.json", lambda item: item.update(build_report_sha256=digest))
+        for path in files:
+            if path.endswith("/report.json") and not path.startswith(prefix):
+                mutate_json(bundle, path, lambda item: item["records"][2]["isolation"].update(build_report_sha256=digest))
+    with pytest.raises(publisher.Denied, match="BUILD_EVIDENCE") as denied:
+        publisher.validate_bundle(**bundle)
+    if change in ("wrong-apk", "missing-apk"):
+        assert str(denied.value.__cause__) == "missing Alpine fix"
+    elif change in ("arch", "distro"):
+        assert str(denied.value.__cause__) == "invalid Alpine package platform"
+
+
+
+def test_seeded_image_lock_must_match_the_verified_build(bundle):
+    path = next(p for p in bundle["files"] if "22222222" in p and p.endswith("/report.json"))
+    mutate_json(bundle, path, lambda report: report["records"][0]["images"].update(lock_sha256="c"*64))
+    with pytest.raises(publisher.Denied, match="^BUILD_EVIDENCE$"):
+        publisher.validate_bundle(**bundle)
+
+
+@pytest.mark.parametrize("variant", ["11111111", "22222222"])
+@pytest.mark.parametrize("field", ["name", "version", "hashes", "pins"])
+def test_publisher_checks_g1_contents_against_trusted_locks(bundle, tmp_path, variant, field):
+    path = next(p for p in bundle["files"] if variant in p and p.endswith("/report.json"))
+
+    def change(report):
+        g1 = report["records"][0]
+        if field == "pins":
+            digest = g1["images"]["lock_sha256"]
+            g1["image_pins"], g1["images"] = clean_image_evidence(tmp_path, now=bundle["now"])
+            g1["images"]["lock_sha256"] = digest
+        else:
+            package = g1["packages"][0]
+            if field == "hashes":
+                package["approved_hashes"] = ["f"*64]
+            else:
+                query = next(q for q in g1["sca"]["queries"] if q["name"] == package["name"])
+                package[field] = query[field] = "other" if field == "name" else "0.0.0"
+            inventory = dependencies.sbom([{"name": p["name"], "version": p["version"], "hashes": p["approved_hashes"]}
+                                           for p in g1["packages"]])
+            g1["sca"].update(sbom=inventory, sbom_sha256=hashlib.sha256(dependencies.encoded(inventory)).hexdigest())
+
+    mutate_json(bundle, path, change)
+    with pytest.raises(publisher.Denied, match="BUILD_EVIDENCE"):
         publisher.validate_bundle(**bundle)

@@ -4,6 +4,7 @@
 Build the trusted runtime offline from verified wheels; never use a candidate Dockerfile."""
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,12 +18,9 @@ from security_harness.audit import AuditRun
 from security_harness.preflight import canonical, parse_lock
 from security_harness.processes import docker_command, docker_environment
 from security_harness.results import write_json, digest_file, read_regular, DATABASE_USER
-from security_harness.runtime_images import APK_LIMIT, apk_files, verified_apk, runtime_digests
-from security_harness.image_scan import runtime_sbom, pinned_images
-
-# 只供 evaluator 測試使用，不進入候選 runtime 映像。 / Evaluator test tooling only; kept out of the candidate runtime image.
-TEST_ONLY = frozenset({'pytest', 'iniconfig', 'packaging', 'pluggy', 'pygments'})
-
+from security_harness.runtime_images import (APK_LIMIT, TEST_ONLY, inventory_packages, role_apks, verified_apk, runtime_digests,
+                                             runtime_images, verify_runtime_inventory)
+from security_harness.image_scan import runtime_sbom, read_tool_lock
 
 def runtime_requirements(text):
     """從已核准 lock 移除測試工具；保留其餘項目的版本與雜湊原文。
@@ -55,22 +53,11 @@ Exclude only test tools and match every other name, version and allowed hash set
     return [(r["name"], r["version"]) for r in runtime]
 
 
-def verify_runtime_inventory(inventory, expected):
-    """要求建置後的 Python 套件與執行用 lock 逐項相符。
-
-Require an exact match between the final Python inventory and the runtime lock."""
-    installed = [(canonical(row["name"]), row["version"]) for row in inventory["components"]
-                 if row.get("purl", "").startswith("pkg:pypi/")]
-    if not installed or sorted(installed) != sorted(expected):
-        raise ValueError("runtime package inventory mismatch")
-
-
 def patched_base(context, tools, key):
     destination = context / "apk"
     destination.mkdir()
-    for name, digest in apk_files(tools).items():
-        if key == "postgres" and name.startswith("sqlite-libs-"):
-            continue
+    role = "database" if key == "postgres" else "runtime"
+    for name, digest in role_apks(tools, role).items():
         data = read_regular(ROOT / ".state/apk" / name, APK_LIMIT)
         (destination / name).write_bytes(verified_apk(data, digest))
     return f"""FROM {tools[key]['image']}
@@ -79,14 +66,23 @@ RUN apk --no-network verify /apk/*.apk && apk --repositories-file /dev/null --no
 """
 
 
+def run_quiet_docker(*args, env, timeout):
+    """丟棄 Docker 原始輸出，保留失敗與逾時訊號。
+
+Discard raw Docker output while propagating failures and timeouts."""
+    subprocess.run(docker_command(*args), check=True, env=env, timeout=timeout,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def prepare_base(pin):
     """建置前補齊並核對來源映像。 / Fetch missing source images and verify them before the build."""
     command = docker_command("image", "inspect", "--format", "{{json .RepoDigests}}", pin["ref"])
     env = docker_environment()
-    result = subprocess.run(command, capture_output=True, env=env, timeout=30)
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
     if result.returncode:
-        subprocess.run(docker_command("pull", pin["ref"]), check=True, env=env, timeout=300)
-        result = subprocess.run(command, capture_output=True, check=True, env=env, timeout=30)
+        run_quiet_docker("pull", pin["ref"], env=env, timeout=300)
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                check=True, env=env, timeout=30)
     refs = json.loads(result.stdout)
     if not isinstance(refs, list) or pin["name"] + "@sha256:" + pin["digest"] not in refs:
         raise ValueError("base image digest mismatch")
@@ -95,17 +91,21 @@ def prepare_base(pin):
 def build_image(context, role):
     env = {**docker_environment(), 'BUILDX_CONFIG': str(ROOT / '.state/buildx')}
     iid = context.parent / (role + ".iid")
-    subprocess.run(docker_command('build', '--network=none', '--iidfile', str(iid),
-                                  '--tag', f'epsilon-trusted-{role}:local', str(context)),
-                   check=True, env=env, timeout=600)
+    run_quiet_docker('build', '--network=none', '--iidfile', str(iid),
+                     '--tag', f'epsilon-trusted-{role}:local', str(context), env=env, timeout=600)
     return iid.read_text().strip()
 
 
 def build(audit):
     audit.stage("runtime-build")
     inputs = runtime_digests(ROOT)
-    tools = json.loads((ROOT / 'security/tools.lock.json').read_text())
-    for pin in pinned_images(ROOT / "security/tools.lock.json"):
+    audit.data["build_inputs"] = inputs
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        audit.data.update(ci_run_id=int(os.environ["GITHUB_RUN_ID"]), ci_run_attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]))
+    tools, pins, tool_digest = read_tool_lock(ROOT / "security/tools.lock.json")
+    if tool_digest != inputs["tools_sha256"]:
+        raise ValueError("tool lock changed")
+    for pin in pins:
         prepare_base(pin)
     with tempfile.TemporaryDirectory(prefix='epsilon-runtime-') as directory:
         database = Path(directory) / "database"
@@ -142,6 +142,7 @@ ENTRYPOINT ["python", "-I", "/opt/epsilon/server.py"]
     for role, identifier in (("runtime", image_id), ("database", database_id)):
         inventory = audit.output / f"sbom-{role}.cdx.json"
         observed = runtime_sbom(ROOT, identifier)
+        inventory_packages(observed, role, tools)
         if role == "runtime":
             verify_runtime_inventory(observed, expected)
         write_json(inventory, observed)
@@ -150,14 +151,23 @@ ENTRYPOINT ["python", "-I", "/opt/epsilon/server.py"]
     if runtime_digests(ROOT) != inputs:
         raise ValueError("runtime inputs changed during build")
     write_json(ROOT / ".state/runtime-image.json", {
-        **inputs, "image_id": image_id, "base_image": tools["python_runtime"]["image"],
+        **inputs, "build_id": audit.data["run_id"], "image_id": image_id, "base_image": tools["python_runtime"]["image"],
         "database_image_id": database_id, "database_base_image": tools["postgres"]["image"],
         "excluded_test_packages": excluded})
     print("Trusted offline images built", image_id, database_id)
 
 
 def main(argv=None):
-    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-inventory", action="store_true",
+                        help="啟動前核對兩份建置清冊 / Check both build inventories before startup")
+    if parser.parse_args(argv).verify_inventory:
+        try:
+            runtime_images(ROOT)
+        except Exception as exc:
+            print("Inventory verification failed", type(exc).__name__, file=sys.stderr)
+            return 1
+        return 0
     audit = AuditRun(ROOT, 'runtime-build')
     try:
         build(audit)

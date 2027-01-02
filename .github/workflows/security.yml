@@ -42,9 +42,9 @@ jobs:
     # 因此不可使用正式必要檢查名稱。 / itself), so it must never report under the required check name.
     name: ${{ github.event_name == 'workflow_dispatch' && 'manual-security-evaluation' || 'trusted-security-evaluation' }}
     runs-on: ubuntu-24.04
-    # 兩輪安全評估，每輪上限 10 分鐘，另留 25 分鐘建置、測試與清理。
-    # Two security runs at ten minutes each, plus 25 minutes for build, tests and cleanup.
-    timeout-minutes: 45
+    # 兩輪安全評估，每輪上限 10 分鐘，另留 7 分鐘觀察成品、25 分鐘建置、測試與清理。
+    # Two security runs at ten minutes each, plus seven for built image scans and 25 minutes for build, tests and cleanup.
+    timeout-minutes: 52
     outputs:
       evidence-digest: ${{ steps.evidence.outputs.artifact-digest }}
     steps:
@@ -107,6 +107,14 @@ jobs:
       - name: Build offline runtime from trusted wheels
         working-directory: trusted
         run: python -I scripts/build_runtime.py
+      - name: Verify built image inventories
+        working-directory: trusted
+        run: python -I scripts/build_runtime.py --verify-inventory
+      - name: Observe built image vulnerabilities / 觀察成品映像弱點
+        working-directory: trusted
+        timeout-minutes: 7
+        continue-on-error: true
+        run: python -I scripts/scan_runtime.py
       - name: Start evaluator regression database
         working-directory: trusted
         run: python -I scripts/dev_db.py start

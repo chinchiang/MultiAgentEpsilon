@@ -87,7 +87,7 @@ Split a name:tag@digest reference into three parts; refuse a malformed shape."""
     return {"name": name, "tag": tag, "digest": digest}
 
 
-def pinned_images(lock: Path) -> list[dict]:
+def read_tool_lock(lock: Path):
     """讀取 tools.lock 的映像 pin；只讀一般檔案，逐一核對形狀。
 
 Read the image pins from tools.lock; only a regular file is read, and every
@@ -100,6 +100,14 @@ shape is checked."""
         data = strict_json(raw)
     except (ImageScanError, ValueError, UnicodeDecodeError) as exc:
         raise ImageScanError("invalid image lock") from exc
+    return data, pins_from_tools(data), hashlib.sha256(raw).hexdigest()
+
+
+def pinned_images(lock: Path) -> list[dict]:
+    return read_tool_lock(lock)[1]
+
+
+def pins_from_tools(data):
     if not isinstance(data, dict):
         raise ImageScanError("invalid image lock")
     pins = []
@@ -141,7 +149,45 @@ still a finding."""
             or report.get("ArtifactName") != pin["ref"] or report.get("ArtifactType") != "container_image"
             or report.get("SchemaVersion") != 2):
         raise ImageIdentityError("image mismatch")
+    return target_findings(pin, report.get("Results"))
+
+
+def built_findings(role, image_id, report, expected):
+    metadata = report.get("Metadata") if isinstance(report, dict) else None
+    if (not isinstance(metadata, dict) or metadata.get("ImageID") != image_id
+            or report.get("ArtifactName") != image_id or report.get("ArtifactType") != "container_image"
+            or report.get("SchemaVersion") != 2):
+        raise ImageIdentityError("built image mismatch")
+    system, config = metadata.get("OS"), metadata.get("ImageConfig")
+    if (not isinstance(system, dict) or system.get("Family") != "alpine" or system.get("Name") != expected["distro"]
+            or not isinstance(config, dict) or config.get("architecture") != "amd64" or config.get("os") != "linux"):
+        raise ImageIdentityError("built image platform mismatch")
     targets = report.get("Results")
+    rows = target_findings({"key": role, "ref": image_id}, targets)
+    observed = {}
+    for target in targets:
+        source = target.get("Type")
+        packages = target.get("Packages")
+        if ((target["Class"], source) not in (("os-pkgs", "alpine"), ("lang-pkgs", "python-pkg"))
+                or not isinstance(packages, list) or not packages):
+            raise ImageCoverageError("missing package coverage")
+        installed = set()
+        for package in packages:
+            key = (source, package["Name"])
+            identity = (package["Version"], package.get("Arch"))
+            if key in observed or identity != expected["packages"].get(key):
+                raise ImageCoverageError("unexpected scanned package")
+            observed[key] = identity
+            installed.add((package["Name"], package["Version"]))
+        for item in target.get("Vulnerabilities") or ():
+            if (item["PkgName"], item["InstalledVersion"]) not in installed:
+                raise ImageCoverageError("finding outside scanned target")
+    if observed != expected["packages"]:
+        raise ImageCoverageError("incomplete package coverage")
+    return rows
+
+
+def target_findings(pin, targets):
     if (not isinstance(targets, list) or not 1 <= len(targets) <= MAX_TARGETS
             or not any(isinstance(t, dict) and t.get("Class") == "os-pkgs" for t in targets)):
         raise ImageCoverageError("missing image coverage")
@@ -185,7 +231,8 @@ def summary(rows):
 
 def verified_scanner(root):
     binary = root / ".tools/trivy"
-    pin = strict_json(read_regular(root / "security/tools.lock.json", 1024**2))["trivy"]
+    tools, _, _ = read_tool_lock(root / "security/tools.lock.json")
+    pin = tools["trivy"]
     if digest_file(binary) != pin["binary_sha256"]:
         raise ImageIdentityError("scanner digest mismatch")
     return binary
@@ -198,10 +245,18 @@ def check_database(identity, now):
         raise ImageCoverageError("invalid or stale scanner database")
 
 
+def scanner_output(command, **limits):
+    """忽略本機 Trivy 設定與排除清單。 / Ignore local Trivy configuration and exclusions."""
+    env = {key: value for key, value in docker_environment().items() if not key.startswith("TRIVY_")}
+    flags = ["--config="]
+    if command[1] == "image":
+        flags.append("--ignorefile=")
+    return bounded_output([*command[:2], *flags, *command[2:]], b"", env=env, **limits)
+
+
 def database_identity(binary, now=None):
     """查核本機弱點庫更新時間。 / Check the local vulnerability database timestamp."""
-    info = strict_json(bounded_output([str(binary), "version", "--format", "json"], b"",
-                                      timeout=VERSION_SECONDS, env=docker_environment()))
+    info = strict_json(scanner_output([str(binary), "version", "--format", "json"], timeout=VERSION_SECONDS))
     db = info["VulnerabilityDB"]
     identity = {"scanner": info["Version"], "schema": db["Version"], "updated_at": db["UpdatedAt"]}
     check_database(identity, now or datetime.now(timezone.utc))
@@ -214,7 +269,12 @@ def runtime_sbom(root, image_id):
         raise ImageIdentityError("invalid runtime ID")
     command = [str(verified_scanner(root)), "image", "--image-src", "docker", "--offline-scan",
                "--skip-db-update", "--skip-version-check", "--format", "cyclonedx", "--no-progress", image_id]
-    inventory = strict_json(bounded_output(command, b"", timeout=120, limit=MAX_REPORT_BYTES, env=docker_environment()))
+    inventory = strict_json(scanner_output(command, timeout=120, limit=MAX_REPORT_BYTES))
+    return normalized_inventory(inventory, image_id)
+
+
+def normalized_inventory(inventory, image_id):
+    """建置與讀回共用的清冊欄位及身分檢查。 / Shared inventory fields and identity checks for build and readback."""
     component = inventory["metadata"]["component"]
     if (inventory.get("bomFormat") != "CycloneDX" or component.get("name") != image_id
             or component.get("type") != "container" or not isinstance(inventory.get("components"), list)
@@ -240,11 +300,11 @@ def trivy_report(binary, ref, timeout=PROCESS_SECONDS):
 
 Scan one local-daemon image with the pinned scanner; daemon reads only,
 never a remote pull."""
-    command = [str(binary), "image", "--image-src", "docker", "--scanners", "vuln",
+    command = [str(binary), "image", "--image-src", "docker", "--scanners", "vuln", "--list-all-pkgs",
                "--skip-db-update", "--severity", ",".join(SEVERITIES), "--format", "json",
                "--no-progress", "--skip-version-check", "--timeout", f"{SCAN_SECONDS}s", ref]
     try:
-        return bounded_output(command, b"", timeout=timeout, limit=MAX_REPORT_BYTES, env=docker_environment())
+        return scanner_output(command, timeout=timeout, limit=MAX_REPORT_BYTES)
     except (OSError, TimeoutError) as exc:
         raise ScannerProcessError("scanner unavailable") from exc
     except RuntimeError as exc:
@@ -253,21 +313,29 @@ never a remote pull."""
         raise ImageLimitError("report limit") from exc
 
 
+def refresh_database(binary):
+    scanner_output([str(binary), "image", "--skip-version-check", "--no-progress", "--download-db-only"],
+                   timeout=REFRESH_SECONDS)
+    return database_identity(binary)
+
+
+def checked_report(binary, ref, initial):
+    raw = trivy_report(binary, ref)
+    if database_identity(binary) != initial:
+        raise ImageDatabaseChanged("scanner database changed")
+    return raw
+
+
 def scan_pinned_images(root):
     """核對工具身分並取得含弱點庫版本的證據。 / Verify the tool and bind database metadata to the scan."""
     binary = verified_scanner(root)
     lock = root / "security/tools.lock.json"
-    bounded_output([str(binary), "image", "--skip-version-check", "--no-progress", "--download-db-only"],
-                   b"", timeout=REFRESH_SECONDS, env=docker_environment())
-    initial = database_identity(binary)
+    initial = refresh_database(binary)
 
     def run(pin):
-        raw = trivy_report(binary, pin["ref"])
-        if database_identity(binary) != initial:
-            raise ImageDatabaseChanged("scanner database changed")
-        return raw
+        return checked_report(binary, pin["ref"], initial)
 
-    return scan(lock, runner=run, database=lambda: initial)
+    return scan(lock, runner=run, database=initial)
 
 
 def scan(lock, runner=None, now=None, *, database=None):
@@ -275,8 +343,10 @@ def scan(lock, runner=None, now=None, *, database=None):
 
 Scan the images tools.lock declares; a missing scanner or a failed query
 never returns a clean result."""
-    lock_hash = digest_file(lock)
-    pins = pinned_images(lock)
+    if database is None:
+        raise ImageCoverageError("missing scanner database")
+    check_database(database, now or datetime.now(timezone.utc))
+    _, pins, lock_hash = read_tool_lock(lock)
     inventory = sbom(pins)
     findings, queries, incomplete = [], [], False
     for pin in pins:
@@ -309,9 +379,7 @@ never returns a clean result."""
                                 "absence of reported vulnerabilities is not proof of safety"]}
     if incomplete:
         raise ImageScanError("incomplete image coverage", evidence)
-    if database is None:
-        raise ImageCoverageError("missing scanner database")
-    evidence["database"] = database()
+    evidence["database"] = dict(database)
     check_database(evidence["database"], datetime.fromisoformat(evidence["scanned_at"]))
     return evidence
 

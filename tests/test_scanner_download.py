@@ -80,6 +80,8 @@ def test_transient_failures_are_retried_with_backoff(monkeypatch, slept, failure
     monkeypatch.setattr(bootstrap.urllib.request, "urlopen", fake)
     assert bootstrap.fetch_scanner(lock()) == EXECUTABLE
     assert len(fake.calls) == 3 and slept == [2.0, 4.0]
+    if isinstance(failure, urllib.error.HTTPError):
+        assert failure.closed
 
 
 def test_all_sources_unavailable_is_reported_as_unavailable(monkeypatch, slept):
@@ -232,3 +234,15 @@ def test_installation_is_atomic_and_executable(tmp_path):
     bootstrap.install_verified_file(binary, EXECUTABLE)
     assert binary.read_bytes() == EXECUTABLE and os.access(binary, os.X_OK)
     assert [p.name for p in tmp_path.iterdir()] == ["gitleaks"]
+
+
+@pytest.mark.parametrize("code", [0, 7])
+def test_runtime_wheel_download_keeps_process_output_private(tmp_path, capfd, code):
+    import subprocess
+    import sys
+    import contextlib
+
+    command = [sys.executable, "-c", f"import sys; print('marker'); print('marker', file=sys.stderr); sys.exit({code})"]
+    with pytest.raises(subprocess.CalledProcessError) if code else contextlib.nullcontext():
+        bootstrap.download_runtime_wheels(command, {})
+    assert capfd.readouterr() == ("", "")

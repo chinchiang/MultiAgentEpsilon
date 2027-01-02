@@ -60,19 +60,9 @@ else:
 
 
 def test_candidate_dependency_change_refused_before_container_start(tmp_path, monkeypatch):
-    from security_harness import runtime_images
+    from tests.isolation_evidence import write_runtime
     baseline = tmp_path / "baseline"
-    baseline.mkdir()
-    for name in runtime_images.INPUTS:
-        target = baseline / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((ROOT / name).read_bytes())
-    tools = json.loads((baseline / "security/tools.lock.json").read_text())
-    runtime = {**runtime_images.runtime_digests(baseline), "image_id": "sha256:" + "a"*64,
-               "database_image_id": "sha256:" + "b"*64, "base_image": tools["python_runtime"]["image"],
-               "database_base_image": tools["postgres"]["image"]}
-    (baseline / ".state").mkdir()
-    (baseline / ".state/runtime-image.json").write_text(json.dumps(runtime))
+    write_runtime(baseline, ROOT)
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     (candidate / "requirements.lock").write_text("changed dependency lock")
@@ -468,10 +458,13 @@ def test_fixture_database_encapsulates_role_snapshot_restore_and_session_sql():
     assert conn.log[-1] == ("INSERT INTO sessions VALUES (%s,%s,%s)", ("h", "alice", "2026-01-01T00:00:00Z"))
 
 
-def test_database_identity_matches_alpine_postgres():
-    from security_harness.results import DATABASE_USER, DATABASE_TMPFS
-    assert DATABASE_USER == "70:70"
-    assert DATABASE_TMPFS == "rw,uid=70,gid=70"
+def test_database_identity_matches_alpine_postgres(tmp_path):
+    from security_harness.isolation import isolated_database_command
+
+    command, _, _ = isolated_database_command(tmp_path, "db", "a"*32, "sha256:" + "b"*64, "fixture")
+    assert command[command.index("--user") + 1] == "70:70"
+    assert "/var/lib/postgresql/data:rw,uid=70,gid=70,size=256m" in command
+    assert "/tmp:rw,uid=70,gid=70,size=16m" in command
 
 
 def test_runtime_bootstrap_only_accepts_pinned_installer(tmp_path):
@@ -526,26 +519,22 @@ def test_offline_image_rejects_invalid_apks(tmp_path, monkeypatch, change):
 
 
 @pytest.mark.parametrize("state", ["present", "missing", "wrong", "malformed"])
-def test_base_image_is_checked_before_offline_build(monkeypatch, state):
+def test_base_image_is_checked_before_offline_build(monkeypatch, tmp_path, state):
     from scripts import build_runtime
 
-    pin = build_runtime.pinned_images(ROOT / "security/tools.lock.json")[0]
+    from security_harness.image_scan import pinned_images
+    pin = pinned_images(ROOT / "security/tools.lock.json")[0]
     expected = pin["name"] + "@sha256:" + pin["digest"]
-    calls = []
-
-    def docker(command, **kwargs):
-        calls.append(command)
-        if state == "missing" and len(calls) == 1:
-            return subprocess.CompletedProcess(command, 1)
-        refs = {"wrong": ["other"], "malformed": expected}.get(state, [expected])
-        return subprocess.CompletedProcess(command, 0, stdout=json.dumps(refs).encode())
-
-    monkeypatch.setattr(subprocess, "run", docker)
+    from tests.test_lifecycle import FakeDocker
+    refs = {"wrong": ["other"], "malformed": expected}.get(state, [expected])
+    responses = [("image", 1, b""), ("pull", 0, b"")] if state == "missing" else []
+    calls_for = FakeDocker.cli(tmp_path, monkeypatch, *responses, ("image", 0, json.dumps(refs).encode()))
     if state in ("wrong", "malformed"):
         with pytest.raises(ValueError, match="base image digest mismatch"):
             build_runtime.prepare_base(pin)
     else:
         build_runtime.prepare_base(pin)
+    calls = calls_for()
     assert all(command[-1] == pin["ref"] for command in calls)
     assert len(calls) == (3 if state == "missing" else 1)
     if state == "missing":

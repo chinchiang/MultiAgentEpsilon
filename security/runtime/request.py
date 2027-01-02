@@ -7,8 +7,57 @@ All returned bytes are untrusted; the host oracle separately checks them and DB 
 import base64
 import http.client
 import json
+import re
 import socket
 import sys
+
+
+def read_response(stream):
+    """只接受試點的單一固定長度回應，204 必須沒有本文。
+
+    Accept one fixed-length fixture response. A 204 must have no body.
+    """
+    remaining = 16384
+
+    def line():
+        nonlocal remaining
+        raw = stream.readline(min(remaining, 2052))
+        if not raw.endswith(b'\r\n'):
+            raise ValueError('incomplete or oversized HTTP line')
+        remaining -= len(raw)
+        return raw[:-2]
+
+    match = re.fullmatch(rb'HTTP/1\.1 ([2-5][0-9]{2}) [\x20-\x7e]{0,128}', line())
+    if not match:
+        raise ValueError('invalid HTTP status')
+    status = int(match[1])
+    headers = []
+    seen = set()
+    length = None
+    while raw := line():
+        name, _, value = raw.partition(b':')
+        value = value.lstrip(b' ')
+        if (len(headers) >= 32 or not re.fullmatch(rb'[a-zA-Z0-9-]{1,1024}', name)
+                or not re.fullmatch(rb'[\x20-\x7e]{1,1024}', value)):
+            raise ValueError('invalid HTTP header')
+        key = name.lower()
+        if (key in seen or key in (b'transfer-encoding', b'content-encoding', b'trailer')
+                or (key == b'connection' and value.lower() != b'close')):
+            raise ValueError('unsupported HTTP header')
+        seen.add(key)
+        if key == b'content-length':
+            if not re.fullmatch(rb'0|[1-9][0-9]{0,4}', value) or int(value) > 65536:
+                raise ValueError('invalid HTTP length')
+            length = int(value)
+        headers.append((name.decode('ascii'), value.decode('ascii')))
+    if (status == 204) != (length is None):
+        raise ValueError('unexpected HTTP length')
+    # 多讀一個位元組確認對端已關閉，防止只接受合法前綴。 / Require EOF after the body, not just a valid prefix.
+    size = length or 0
+    body = stream.read(size + 1)
+    if len(body) != size:
+        raise ValueError('HTTP body length mismatch')
+    return status, headers, body
 
 
 def main():
@@ -26,14 +75,10 @@ def main():
         if body is not None:
             headers['Content-Type'] = 'application/json'
         conn.request(request['method'], request['path'], body=body, headers=headers)
-        response = conn.getresponse()
-        if response.getheader('Content-Encoding', 'identity') != 'identity':
-            raise ValueError('compressed response refused')
-        content = response.read(65537)
-        if len(content) > 65536:
-            raise ValueError('response too large')
-        # 標頭原樣傳回，由 host oracle 判定；不在此過濾。 / Headers are returned as-is for the host oracle to judge, never filtered here.
-        print(json.dumps({'status': response.status, 'headers': response.getheaders(),
+        # HTTPConnection 只送出請求，回應採用較嚴格的試點契約。 / Only use HTTPConnection to send the request.
+        with conn.sock.makefile('rb') as stream:
+            status, headers, content = read_response(stream)
+        print(json.dumps({'status': status, 'headers': headers,
                           'body': base64.b64encode(content).decode('ascii')}))
     finally:
         conn.close()

@@ -8,6 +8,7 @@ internal network would disable the published port); the isolated evaluation uses
 import argparse
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from security_harness.runtime_images import runtime_images
-from security_harness.results import DATABASE_TMPFS, DATABASE_USER
+from security_harness.results import DATABASE_TMPFS, DATABASE_USER, write_json
 from security_harness.processes import docker_command, docker_environment
 
 STATE = ROOT / ".state/db.json"
@@ -43,9 +44,9 @@ def owned():
     return data
 
 
-def ready():
+def ready(identifier):
     for _ in range(60):
-        check = docker("exec", NAME, "pg_isready", "-U", "epsilon", "-d", "epsilon_fixture", check=False)
+        check = docker("exec", identifier, "pg_isready", "-U", "epsilon", "-d", "epsilon_fixture", check=False)
         if check.returncode == 0:
             try:
                 with socket.create_connection(("127.0.0.1", 55432), timeout=1):
@@ -56,17 +57,34 @@ def ready():
     raise RuntimeError("PostgreSQL readiness deadline exceeded")
 
 
+def start_verified_database(runtime, current):
+    """只啟動或重用清冊已核對的容器。 / Start or reuse only the container checked against the inventory."""
+    if current["Image"] != runtime["database_image_id"]:
+        raise RuntimeError("database image differs from verified build")
+    if not current["State"]["Running"]:
+        docker("start", current["Id"])
+
+
+def record_ready(runtime, identifier):
+    ready(identifier)
+    current = owned()
+    expected = [{"HostIp": "127.0.0.1", "HostPort": "55432"}]
+    if (not current or current["Id"] != identifier or current["Image"] != runtime["database_image_id"]
+            or not current["State"]["Running"] or current["NetworkSettings"]["Ports"].get("5432/tcp") != expected):
+        raise RuntimeError("database identity or port changed during startup")
+    write_json(ROOT / "artifacts" / runtime["build_id"] / "database-start.json",
+               {"build_report_sha256": runtime["build_report_sha256"], "image_id": runtime["database_image_id"]})
+
+
 def start():
-    image = runtime_images(ROOT)["database_image_id"]
+    runtime = runtime_images(ROOT)
+    image = runtime["database_image_id"]
     current = owned()
     if current:
-        if current["Image"] != image:
-            raise RuntimeError("stop the stale database before starting the rebuilt image")
         if not STATE.exists():
             raise RuntimeError("owned container has no connection state; stop it before rebuilding")
-        if not current["State"]["Running"]:
-            docker("start", NAME)
-        ready()
+        start_verified_database(runtime, current)
+        record_ready(runtime, current["Id"])
         print("PostgreSQL fixture already ready")
         return
     network = docker("network", "inspect", NETWORK, check=False)
@@ -82,18 +100,32 @@ def start():
     fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(f"POSTGRES_USER=epsilon\nPOSTGRES_DB=epsilon_fixture\nPOSTGRES_PASSWORD={password}\n")
+    created = None
     try:
-        docker("run", "--detach", "--name", NAME, "--label", LABEL,
-               "--network", NETWORK, "--publish", "127.0.0.1:55432:5432",
-               "--user", DATABASE_USER, "--read-only", "--cap-drop=ALL",
-               "--security-opt=no-new-privileges", "--cpus=1", "--memory=512m", "--pids-limit=128",
-               "--tmpfs", f"/var/lib/postgresql/data:{DATABASE_TMPFS},size=256m",
-               "--tmpfs", f"/var/run/postgresql:{DATABASE_TMPFS}",
-               "--tmpfs", f"/tmp:{DATABASE_TMPFS}", "--env-file", str(env_file), image)
+        identifier = docker(
+            "create", "--pull=never", "--name", NAME, "--label", LABEL,
+            "--network", NETWORK, "--publish", "127.0.0.1:55432:5432",
+            "--user", DATABASE_USER, "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--cpus=1", "--memory=512m", "--pids-limit=128",
+            "--tmpfs", f"/var/lib/postgresql/data:{DATABASE_TMPFS},size=256m",
+            "--tmpfs", f"/var/run/postgresql:{DATABASE_TMPFS}",
+            "--tmpfs", f"/tmp:{DATABASE_TMPFS}", "--env-file", str(env_file), image).stdout.strip()
+        if not re.fullmatch("[0-9a-f]{64}", identifier):
+            raise RuntimeError("invalid created database ID")
+        created = identifier
+        data = json.loads(docker("inspect", identifier).stdout)[0]
+        if data["Id"] != identifier or data["State"]["Running"]:
+            raise RuntimeError("unexpected database container state")
+        start_verified_database(runtime, data)
         fd = os.open(STATE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump({"dsn": f"postgresql://epsilon:{password}@127.0.0.1:55432/epsilon_fixture"}, f)
-        ready()
+        record_ready(runtime, identifier)
+    except BaseException:
+        if created:
+            docker("rm", "--force", created)
+            STATE.unlink(missing_ok=True)
+        raise
     finally:
         env_file.unlink(missing_ok=True)
     print("PostgreSQL fixture ready on loopback port 55432; synthetic data only")

@@ -234,6 +234,32 @@ def test_image_scan_deadlines_fit_inside_security_runs_and_job():
     from security_harness.image_scan import EXPECTED_IMAGES, PROCESS_SECONDS, REFRESH_SECONDS, VERSION_SECONDS
     roe = json.loads((Path(__file__).resolve().parents[1] / "security/roe.json").read_text())
     scans = REFRESH_SECONDS + VERSION_SECONDS + len(EXPECTED_IMAGES) * (PROCESS_SECONDS + VERSION_SECONDS)
+    assert scans < 7 * 60
     assert scans + roe["max_seconds"] + 90 <= roe["max_total_seconds"]
     minutes = int(re.search(r"timeout-minutes: (\d+)", WORKFLOW).group(1))
-    assert minutes * 60 >= 2 * roe["max_total_seconds"] + 25 * 60
+    assert minutes * 60 >= 2 * roe["max_total_seconds"] + (25 + 7) * 60
+
+
+def test_built_inventory_verification_runs_before_database_start():
+    steps = job(contract.EVALUATION.id)
+    commands = ("python -I scripts/build_runtime.py", "python -I scripts/build_runtime.py --verify-inventory",
+                "python -I scripts/dev_db.py start")
+    positions = []
+    for name, command in zip(contract.BUILD_STEPS, commands, strict=True):
+        marker = f"      - name: {name}\n"
+        assert steps.count(marker) == 1
+        positions.append(steps.index(marker))
+        block = steps.split(marker)[1].split("      - name:", 1)[0]
+        assert "working-directory: trusted" in block and f"run: {command}\n" in block
+        assert "continue-on-error:" not in block and "if:" not in block
+    assert positions == sorted(positions)
+
+
+def test_built_image_scan_is_advisory_and_precedes_database():
+    steps = job(contract.EVALUATION.id)
+    command = "run: python -I scripts/scan_runtime.py"
+    assert steps.count(command) == 1
+    assert steps.index("--verify-inventory") < steps.index(command) < steps.index("scripts/dev_db.py start")
+    block = steps.split(command)[0].rsplit("      - name:", 1)[1]
+    assert "working-directory: trusted" in block and "continue-on-error: true" in block
+    assert "timeout-minutes: 7" in block

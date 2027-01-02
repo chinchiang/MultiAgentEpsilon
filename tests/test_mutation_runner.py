@@ -64,7 +64,9 @@ def test_guard():
     with pytest.raises(RuntimeError):
         subprocess.run(['/bin/true'])
 ''')
-    assert run_tests(root, ['test_guard.py'], root / 'run.log', 10) == (0, 1)
+    assert run_tests(root, ['test_guard.py'], root / 'custom.junit', 10) == (0, 1)
+    assert (root / 'custom.junit').is_file()
+    assert not (root / 'run.log').exists()
 
 
 def test_timeout_is_separate_from_killed_and_child_is_reaped(tmp_path):
@@ -77,7 +79,7 @@ def test_timeout_is_separate_from_killed_and_child_is_reaped(tmp_path):
     before = time.monotonic()
     # 期限要留給隔離 pytest 啟動並寫出 pid；只給 2 秒時忙碌機器上 pid 檔可能還不存在。 / The deadline must leave room
     # for the isolated pytest to start and write its pid; with only 2 s the pid file may not exist on a busy machine.
-    assert run_tests(root, ['test_wait.py'], root / 'run.log', 6) == ('TIMEOUT', 0)
+    assert run_tests(root, ['test_wait.py'], root / 'run.xml', 6) == ('TIMEOUT', 0)
     assert time.monotonic() - before < 20
     assert pid.exists(), 'the child never started before the deadline'
     child = int(pid.read_text())
@@ -240,3 +242,24 @@ def test_mutants_run_fail_fast_and_stop_after_the_first_failure(tmp_path):
     Workers(snapshots).run('target.py', [('m', 'def value():\n    return 2\n')], ['test_target.py'], 2, baseline,
                            time.monotonic() + 120)
     assert len(list(ET.parse(root / 'mutant.xml').getroot().iter('testcase'))) == 1
+
+
+def test_failed_baseline_does_not_persist_worker_output(tmp_path):
+    import json
+    from scripts import mutation_check
+
+    root = Path(__file__).resolve().parents[1]
+    for name in (*TARGETS, 'requirements.lock', 'requirements-build.lock', 'requirements-test.lock', 'pyproject.toml'):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, tmp_path / name)
+    worker = tmp_path / 'scripts/mutation_worker.py'
+    worker.parent.mkdir(exist_ok=True)
+    worker.write_text("print('synthetic-private-diagnostic')\nraise SystemExit(7)\n")
+    output = tmp_path / 'report.json'
+    with pytest.raises(ValueError, match='baseline failed'):
+        mutation_check.run(tmp_path, output)
+    report = json.loads(output.read_text())
+    assert report['baselines'][0]['returncode'] == 7
+    assert not report['baselines'][0]['passed']
+    assert 'synthetic-private-diagnostic' not in output.read_text()
+    assert 'baseline_diagnostic' not in report

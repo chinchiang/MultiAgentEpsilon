@@ -27,10 +27,12 @@ from .github_http import Denied, GitHub, need, strict_json
 from .github_readonly import GitHubReader
 from .github_trust import (GITHUB_ACTIONS_APP_ID, GitHubTrust, head_scope, review_decision, run_scope, trusted_run,
                            validate_run_base as validate_run_base)
+from .image_scan import pins_from_tools
 from .inputs import excluded
 from .limits import LIMITS
 from .supervision import child_environment
-from .workflow_contract import (ATTESTATION, BASE_BRANCH, COMPLETION, EVALUATION, JOBS, MUTATION, PUBLISHED_CHECK,
+from .runtime_images import trusted_build_inputs, verify_attempt, verify_build
+from .workflow_contract import (ATTESTATION, BASE_BRANCH, BUILD_STEPS, COMPLETION, EVALUATION, JOBS, MUTATION, PUBLISHED_CHECK,
                                 WORKFLOW_PATH, evidence_artifact)
 from .results import EVIDENCE_VERSION, decide, seeded_defects, validate_cases, validate_policy
 
@@ -88,7 +90,9 @@ def unpack_evidence(data):
                  and "\\" not in entry.filename and not stat.S_ISLNK(mode)
                  and not entry.flag_bits & 1 and entry.file_size <= 8 * 1024**2, "ARTIFACT_ENTRY")
             names.add(entry.filename)
-            if not entry.is_dir() and (path.name in ("report.json", "pytest.xml", "latest.txt", "ci-provenance.json", "trusted-guard.json")):
+            if not entry.is_dir() and path.name in (
+                    "report.json", "pytest.xml", "latest.txt", "ci-provenance.json", "trusted-guard.json",
+                    "runtime-build-latest.txt", "sbom-runtime.cdx.json", "sbom-database.cdx.json", "database-start.json"):
                 result[entry.filename] = archive.read(entry)
     return result
 
@@ -122,10 +126,40 @@ def expected_provenance(settings, run_id, run_attempt, pr_number, base_sha, cand
             "base_sha": base_sha, "candidate_sha": candidate_sha}
 
 
-def validate_evidence(settings, gate_policy, files, *, provenance, candidate_sha, subject, now):
-    """發布器與 CI 共用純 artifact 契約。修正版報告評估候選，缺陷版是 evaluator 自我測試，因此負例綁定 evaluator 摘要與歷史，不綁候選。
+def validate_build_evidence(files, provenance, fixed, negative):
+    """讀回清冊並核對回歸資料庫及兩輪 AUTH。 / Bind inventories to the regression database and both AUTH runs."""
+    try:
+        pointer = evidence_file(files, "trusted/artifacts/runtime-build-latest.txt").decode("ascii")
+        build_id = pointer.removesuffix("\n")
+        prefix = f"trusted/artifacts/{build_id}/"
+        trusted = trusted_build_inputs(Path(__file__).resolve().parents[1])
+        pins = pins_from_tools(trusted.tools)
+        expected = [(p["name"], p["version"], sorted(p["hashes"])) for p in trusted.packages]
+        for records in (fixed, negative):
+            g1 = next(r for r in records if r["gate"] == "G1")
+            declared = [(p["name"], p["version"], p["approved_hashes"]) for p in g1["packages"]]
+            need(declared == expected and g1["image_pins"] == pins
+                 and g1["images"]["lock_sha256"] == trusted.digests["tools_sha256"]
+                 and g1["sca"]["lock_sha256"] == trusted.digests["lock_sha256"], "BUILD_EVIDENCE")
+        build, digest, _ = verify_build(trusted, build_id, lambda name: evidence_file(files, prefix + name),
+                                        trusted.digests["lock_sha256"])
+        verify_attempt(build, provenance["run_id"], provenance["run_attempt"])
+        receipt = strict_json(evidence_file(files, prefix + "database-start.json"))
+        need(receipt == {"build_report_sha256": digest, "image_id": build["database_image_id"]}, "BUILD_EVIDENCE")
+        for records in (fixed, negative):
+            isolation = next(r for r in records if r["gate"] == "AUTH")["isolation"]
+            need(isolation["build_report_sha256"] == digest and isolation["image_id"] == build["runtime_image_id"]
+                 and isolation["database"]["image_id"] == build["database_image_id"], "BUILD_EVIDENCE")
+    except (KeyError, ValueError, TypeError, AttributeError, StopIteration, OSError) as exc:
+        raise Denied("BUILD_EVIDENCE") from exc
 
-Artifact-only contract, shared by the publisher and the CI self-check.
+
+def validate_evidence(settings, gate_policy, files, *, provenance, candidate_sha, subject, now):
+    """發布器與 CI 自檢共用此驗證流程，將證據包與可信評估程式目錄中的建置輸入及鎖定檔核對。
+    修正版報告評估候選。預植缺陷版用於評估程式自我測試，負例綁定評估程式的摘要與歷史。
+
+    The publisher and CI self-check compare the evidence archive with the build inputs
+    and lock files in the trusted evaluator tree.
 
     The fixed report evaluates the candidate. The seeded-defect report is the
     evaluator's self-test (expect_block runs the trusted tree's vulnerable variant),
@@ -202,6 +236,7 @@ Artifact-only contract, shared by the publisher and the CI self-check.
     negative_g1 = next(r for r in normalized if r["gate"] == "G1")
     need(fixed_g1["sca"]["lock_sha256"] == negative_g1["sca"]["lock_sha256"], "FULL_LOCK_MISMATCH")
     need(fixed_g1["images"]["database"] == negative_g1["images"]["database"], "IMAGE_DATABASE_CHANGED")
+    validate_build_evidence(files, provenance, report["records"], normalized)
     return counts["tests"]
 
 
@@ -223,7 +258,9 @@ def validate_bundle(settings, gate_policy, pr, run, newer_runs, jobs, files, rev
     need(len(jobs) == len(named) == len(JOBS)
          and set(named) == {j.name for j in JOBS}
          and all(j["conclusion"] == "success" for j in jobs), "JOB_SOURCE")
-    steps = {s["name"]: s["conclusion"] for s in named[EVALUATION.name]["steps"]}
+    evaluation = named[EVALUATION.name]["steps"]
+    steps = {s["name"]: s["conclusion"] for s in evaluation}
+    need(tuple(s["name"] for s in evaluation if s["name"] in BUILD_STEPS) == BUILD_STEPS, "REQUIRED_STEP_INCOMPLETE")
     need(all(steps.get(s) == "success" for s in REQUIRED_STEPS), "REQUIRED_STEP_INCOMPLETE")
     mutation = {s["name"]: s["conclusion"] for s in named[MUTATION.name]["steps"]}
     need(all(mutation.get(s) == "success" for s in MUTATION_STEPS), "MUTATION_STEP_INCOMPLETE")

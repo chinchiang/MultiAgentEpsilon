@@ -12,8 +12,12 @@ class Job(NamedTuple):
     steps: tuple
 
 
+BUILD_STEPS = ("Build offline runtime from trusted wheels", "Verify built image inventories",
+               "Start evaluator regression database")
+
 EVALUATION = Job("evaluation", "trusted-security-evaluation", (
     "Record evaluator-owned CI provenance", "Check protected changes and exact-head independent approval",
+    *BUILD_STEPS,
     "Bilingual documentation checks / 雙語文件檢查", "Candidate documentation checks / 候選文件檢查",
     "Static checks / 靜態檢查",
     "Evaluator regressions and isolation adversarial checks", "Prove seeded defect still blocks",

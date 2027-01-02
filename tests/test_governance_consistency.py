@@ -260,3 +260,32 @@ def test_a_lock_entry_without_a_hash_is_refused():
         locked_requirements(text + "extra-package==1.0 \\\n    # via psycopg\n")
     with pytest.raises(AssertionError, match="unexpected lock line"):
         locked_requirements(text + "extra-package==1.0 \\\n    --hash=sha256:abc\n    # via psycopg\n")
+
+
+def test_lock_matches_installed_wheel_graph():
+    """依執行版本與 extras 重建套件關係。 / Reconstruct wheel edges for this interpreter and requested extras."""
+    from importlib import metadata
+    from packaging.requirements import Requirement
+
+    locked = locked_requirements()
+    via = {name: set() for name in locked}
+    pending = []
+    for name, extras, _ in declared_lines():
+        via[name].add('-r requirements.in')
+        pending.extend((name, extra) for extra in {'', *extras})
+    visited = set()
+    while pending:
+        name, extra = pending.pop()
+        if (name, extra) in visited:
+            continue
+        visited.add((name, extra))
+        assert metadata.version(name) == locked[name]['version']
+        for raw in metadata.requires(name) or ():
+            dep = Requirement(raw)
+            if dep.marker and not dep.marker.evaluate({'extra': extra}):
+                continue
+            child = normalized(dep.name)
+            assert child in locked and locked[child]['version'] in dep.specifier
+            via[child].add(name)
+            pending.extend((child, item) for item in {'', *dep.extras})
+    assert via == {name: row['via'] for name, row in locked.items()}

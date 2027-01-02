@@ -41,5 +41,5 @@ def clean_image_evidence(directory, now=None):
     lock = lockfile(directory)
     pins = images.pinned_images(lock)
     now = now or datetime.now(timezone.utc)
-    evidence = images.scan(lock, runner=report, now=now, database=lambda: database_fixture(now))
+    evidence = images.scan(lock, runner=report, now=now, database=database_fixture(now))
     return pins, evidence

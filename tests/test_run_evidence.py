@@ -524,3 +524,55 @@ def test_scanner_database_freshness(tmp_path, age):
     else:
         with pytest.raises(image_module.ImageCoverageError):
             image_module.database_identity(binary, now)
+
+
+@pytest.mark.parametrize("operation", ["pull", "build"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_docker_build_output_stays_out_of_logs(tmp_path, monkeypatch, capfd, operation, fail):
+    from scripts import build_runtime
+
+    pin = image_module.pinned_images(ROOT / "security/tools.lock.json")[0]
+    from tests.test_lifecycle import FakeDocker
+    result = (operation, 7 if fail else 0, b"synthetic-docker-stdout")
+    refs = json.dumps([pin["name"] + "@sha256:" + pin["digest"]]).encode()
+    responses = [("image", 1, b""), result, ("image", 0, refs)] if operation == "pull" else [result]
+    calls = FakeDocker.cli(tmp_path, monkeypatch, *responses)
+
+    def run():
+        if operation == "pull":
+            return build_runtime.prepare_base(pin)
+        return build_runtime.build_image(tmp_path / "context", "runtime")
+
+    if fail:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            run()
+        assert error.value.returncode == 7
+        assert error.value.stdout is None and error.value.stderr is None
+    elif operation == "build":
+        assert run() == "sha256:" + "0"*64
+    else:
+        run()
+        assert [args[0] for args in calls()] == ["image", "pull", "image"]
+    assert capfd.readouterr() == ("", "")
+
+
+def test_failed_docker_pull_records_only_redacted_failure(tmp_path, monkeypatch, capfd):
+    from scripts import build_runtime
+    from security_harness.runtime_images import INPUTS
+
+    for name in INPUTS:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / name).read_bytes())
+    from tests.test_lifecycle import FakeDocker
+    FakeDocker.cli(tmp_path, monkeypatch, ("image", 1, b""), ("pull", 7, b"synthetic-docker-out"))
+    monkeypatch.setattr(build_runtime, "ROOT", tmp_path)
+    assert build_runtime.main([]) == 1
+    artifacts = tmp_path / "artifacts"
+    run_id = (artifacts / "runtime-build-latest.txt").read_text().strip()
+    raw = (artifacts / run_id / "report.json").read_text()
+    report = json.loads(raw)
+    assert report["decision"] == "BLOCK" and report["execution"] == "ERROR"
+    assert report["errors"] == [{"stage": "runtime-build", "error_type": "CalledProcessError"}]
+    assert "synthetic-docker" not in raw
+    assert capfd.readouterr() == ("", "")
