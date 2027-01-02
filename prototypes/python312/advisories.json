@@ -1,0 +1,62 @@
+{
+  "psf_commit": "2e9d87b76b0be1f6e987d8e4ac6c4bd852689957",
+  "records": {
+    "CVE-2026-103995": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "41b9d9acb1df85b85d03da49100241c02e7268ac29295fe0837f7480dff07ad6"
+    },
+    "CVE-2026-107784": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "ea0da463b47c84a9a0dc8d208cb0cbb10a4f75da7d2029b29b2cd26842e8c207"
+    },
+    "CVE-2026-115559": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "408471b1a7d53f590c0f93df9986ef85c944db45922cbf05df937d42b9cd2cf4"
+    },
+    "CVE-2026-115791": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "2251591bac0436f1c0e9abc2230e28243ad29b5977cf7e7f4c93def5d832621f"
+    },
+    "CVE-2026-116566": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "77d8d69cf2023457c369b5cae5a12c6342452568ea16824b115cd253aad881e7"
+    },
+    "CVE-2026-119170": {
+      "introduced": "3.14.10",
+      "less_than": "3.14.11",
+      "sha256": "5b1182ec029b71c53197c1619e09a9c9fe53bad22ecb9fe130344d2e6bb01d76"
+    },
+    "CVE-2026-124249": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "28f5bbc33f179ec07a40bb21af438dff67fc07ae3ba15a8c7e269e3642909304"
+    },
+    "CVE-2026-147483": {
+      "introduced": "0",
+      "less_than": "3.14.12",
+      "sha256": "ffa9fa63abbfb365883716c586de6daab1bd2365dddf1271c291e1a9f77801f2"
+    },
+    "CVE-2026-159501": {
+      "introduced": "0",
+      "less_than": "3.14.12",
+      "sha256": "72599c48f6fe4e9fdb1814dafeb771405cce85507c81f38728b28625ce1a0260"
+    },
+    "CVE-2026-16052": {
+      "introduced": "0",
+      "less_than": "3.12.17",
+      "sha256": "41047cf3039870daac40022c13f01ddc21ccc3428e16a52c3b438ce610095b8a"
+    },
+    "CVE-2026-19552": {
+      "introduced": "0",
+      "less_than": "3.14.12",
+      "sha256": "091db1101cdf9252913277356e06d6bfef1c1dfe03eff7602757c0fdecaafb89"
+    }
+  },
+  "release": "3.12.16",
+  "since": "2026-10-25"
+}

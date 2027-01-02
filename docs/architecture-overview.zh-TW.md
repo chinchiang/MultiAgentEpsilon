@@ -38,6 +38,8 @@
 4. 可信 oracle 在容器外透過 Docker exec 啟動容器內 HTTP bridge，並獨立查詢 PostgreSQL，先核對兩個容器實際套用的隔離設定，再啟動容器並核對 62 個授權案例（含契約外探測）的完整回應、資料庫副作用與延遲變動；最終比對前先終止候選容器。真實候選以正式呼叫方式啟動（不帶 `variant`），只有內建缺陷自我測試才注入 `variant`，候選無法把漏洞藏在 `variant` 分支後面。
 5. worker 的結果先保持 `AWAITING_CLEANUP`；supervisor 不跟隨符號連結、限大小讀回報告，並依計畫的政策自行重算判定，重算不是 ALLOW 就不發布 worker 的 ALLOW；supervisor 確認所屬程序群組、容器及暫存目錄已清理，才發布最終結果。收尾全程持有清理鎖、訊號處理器仍有效：先寫判定為 BLOCK 的檢查點並更新最新指標，再刪除執行清冊；任何一步失敗都保留清冊，交給 janitor 回收。設定錯誤、計畫不符、缺 gate、過期證據、摘要不一致或清理失敗均 BLOCK；supervisor 收尾時也核對報告中的計畫欄位，不採用 worker 改過的值。
 
+[容器內 HTTP 橋接](../security/runtime/request.py) 只用 `HTTPConnection` 傳送請求。每次請求各用一條 Unix 通訊端連線，只接受單一 HTTP/1.1 最終回應。狀態行與標頭合計最多 16 KiB、32 個標頭，本文最多 64 KiB。204 禁止本文和長度標頭，其餘回應須有唯一且符合實際本文長度的十進位 `Content-Length`。橋接拒絕重複標頭、傳輸編碼、內容編碼、尾端標頭與額外位元組，並確認連線結束。[主機傳輸層](../security_harness/container_http.py) 在建立 HTTPX 回應前再次核對容器回傳的長度和編碼，完整標頭契約由 oracle 判定。此限制僅適用合成應用，無法取代直譯器安全更新。
+
 app 與隔離 DB 都使用 `--network=none`，透過共享的 PostgreSQL Unix socket 通訊。app 為非 root、唯讀根目錄，無 Linux capabilities，具 CPU／記憶體／PID／tmpfs 限額，只取得合成最低權限 DB 帳號。容器外 oracle 使用自己的可信 seed 與連線；候選不能修改評分器、政策或最終報告。
 
 `scripts/dev_db.py` 另提供 loopback PostgreSQL，供本機開發與可信回歸使用；它與每次隔離評估建立的 DB 容器分開。服務不因安裝完成而自動常駐。取消與一般逾時由 supervisor 清理；擁有者遭 SIGKILL 後由 `scripts/cleanup_runs.py` 依 UID、boot ID、PID 起始時間及回收清冊處理。
@@ -97,6 +99,7 @@ PR 使用 `.github/workflows/security.yml` 的 `pull_request_target`：evaluator
 MultiAgentEpsilon/
 ├── .github/
 │   ├── workflows/
+│   │   ├── python314.yml
 │   │   ├── ruleset-monitor.yml
 │   │   └── security.yml
 │   └── CODEOWNERS
@@ -148,6 +151,54 @@ MultiAgentEpsilon/
 ├── fixture_app/
 │   ├── __init__.py
 │   └── app.py
+├── prototypes/
+│   ├── postgres17/
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   ├── entrypoint.sh
+│   │   ├── inputs.json
+│   │   ├── install.sh
+│   │   ├── prototype.py
+│   │   └── test_prototype.py
+│   ├── python312/
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   ├── advisories.json
+│   │   ├── compile.sh
+│   │   ├── fetch.py
+│   │   ├── inputs.json
+│   │   ├── install.sh
+│   │   ├── prototype.py
+│   │   └── test_python312.py
+│   └── python314/
+│       ├── Dockerfile
+│       ├── README.md
+│       ├── backport_check.py
+│       ├── compat.patch
+│       ├── compat.py
+│       ├── compile_core.py
+│       ├── core-inputs.json
+│       ├── core_build.py
+│       ├── elf_inventory.py
+│       ├── image_build.py
+│       ├── inputs.json
+│       ├── minimal.py
+│       ├── native.py
+│       ├── reports.py
+│       ├── run.sh
+│       ├── source-baseline.json
+│       ├── stdlib-fixes.json
+│       ├── stdlib_behavior.py
+│       ├── stdlib_fixes.py
+│       ├── system_libpq.py
+│       ├── test_compat.py
+│       ├── test_core_build.py
+│       ├── test_elf_inventory.py
+│       ├── test_minimal.py
+│       ├── test_native.py
+│       ├── test_reports.py
+│       ├── test_stdlib_fixes.py
+│       └── test_system_libpq.py
 ├── scripts/
 │   ├── __init__.py
 │   ├── audit_merge_protection.py
@@ -176,6 +227,7 @@ MultiAgentEpsilon/
 │   ├── publish_trusted_check.py
 │   ├── review_adjudicate.py
 │   ├── run_security.py
+│   ├── scan_runtime.py
 │   ├── security_worker.py
 │   ├── serve_fixture.py
 │   ├── smoke_http.py
@@ -289,6 +341,7 @@ MultiAgentEpsilon/
 │   ├── test_ruleset_monitor_workflow.py
 │   ├── test_ruleset_template.py
 │   ├── test_run_evidence.py
+│   ├── test_runtime_scan.py
 │   ├── test_scan_content.py
 │   ├── test_scan_coverage.py
 │   ├── test_scanner_download.py
@@ -398,6 +451,8 @@ run_security.py and model_review.py are independent. Deterministic evaluation ne
 [Mermaid](diagrams/security-flow.mmd) · [SVG](diagrams/security-flow.svg)
 
 The entry point creates run ID/initial evidence and the plan (candidate path, variant, limits, RoE and policy digests, evaluator digest). Supervisor registers owner/groups durably before handshake releases the worker, and passes the plan digest on the command line. The worker checks the report's plan against that digest, then the evaluator digest, and reads the RoE and policy once each, accepting them only if their digests match the plan. Trusted RoE/policy/tools define input inventory and digests. G1 verifies lock provenance/builds declared-lock SBOM/queries each OSV version, and checks the tools.lock image pins/builds image SBOM/validates each image against its scanner report; a missing scanner or an incomplete report blocks G1. G2 runs real Gitleaks over worktree, candidate HEAD-reachable content, commit/tag metadata, and bounded archives. Only complete clean G1/G2 permit AUTH. Runtime verifies image/launcher/lock before copying limited fixture_app Python into isolation.
+
+The [in-container HTTP bridge](../security/runtime/request.py) uses `HTTPConnection` only to send requests. Each Unix socket connection carries one final HTTP/1.1 response. The status line and up to 32 headers share a 16 KiB budget. The body limit is 64 KiB. A 204 must omit both length and body. Other responses require a single canonical decimal `Content-Length` matching the body. The bridge rejects duplicate headers, transfer or content encoding, trailers and extra bytes, and requires EOF. The [host transport](../security_harness/container_http.py) independently checks length and encoding before constructing an HTTPX response. The oracle enforces the full header contract. This fixture-specific restriction still requires interpreter security updates.
 
 Host oracle drives an in-container Docker-exec HTTP bridge and independently checks PostgreSQL for all 62 complete response/state contracts. A real candidate starts exactly as in production, without `variant`; only the seeded-defect self-test injects one, so a candidate cannot hide a defect behind it. Worker stays AWAITING_CLEANUP until the supervisor verifies owned groups/containers/temp directories gone. The supervisor reads the report back without following symlinks and within a size limit, and recomputes the decision under the planned policy; a worker ALLOW it cannot reproduce is not published. Finalization holds the cleanup lock with the signal handlers still installed: it first writes a BLOCK checkpoint and moves the latest pointer, then removes the run inventory; if any step fails the inventory stays for the janitor. Configuration errors, plan mismatches, missing gates, stale/mismatched evidence, and cleanup failures block. At finish the supervisor checks the report's plan fields again and never adopts values the worker changed.
 

@@ -1,0 +1,453 @@
+{
+  "packages": {
+    "alpine-baselayout": {
+      "arch": "x86_64",
+      "bytes": 8291,
+      "sha256": "63b5c249fa89dbcbe29a0aa1f01d963678b7002de4c00906b1c18f2c48eb30ab",
+      "version": "3.8.0-r0"
+    },
+    "alpine-baselayout-data": {
+      "arch": "x86_64",
+      "bytes": 10799,
+      "sha256": "3dbb28771844818821ac22a1fc99ebd5fcb99ce2ebc39a5e931773ecde8061c8",
+      "version": "3.8.0-r0"
+    },
+    "binutils": {
+      "arch": "x86_64",
+      "bytes": 3229434,
+      "sha256": "b654eb77cca70812ea7c4fe1797f6b3bbf1dbfa94f5496144afa1cd373b15f13",
+      "version": "2.45.1-r1"
+    },
+    "brotli-libs": {
+      "arch": "x86_64",
+      "bytes": 429441,
+      "sha256": "c67ba30081a2718359e979d9985e5c2cc361eab02ec050d8a24e74ead74e44e4",
+      "version": "1.2.1-r0"
+    },
+    "busybox": {
+      "arch": "x86_64",
+      "bytes": 510490,
+      "sha256": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+      "version": "1.38.0-r13"
+    },
+    "busybox-binsh": {
+      "arch": "x86_64",
+      "bytes": 1569,
+      "sha256": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+      "version": "1.38.0-r13"
+    },
+    "c-ares": {
+      "arch": "x86_64",
+      "bytes": 113180,
+      "sha256": "704193543b3545becd01384efb4f0fea7daf6ee4a636d4120f27e4f904bd9a51",
+      "version": "1.34.9-r0"
+    },
+    "ca-certificates-bundle": {
+      "arch": "x86_64",
+      "bytes": 107122,
+      "sha256": "71e9b0df65600594dd5d68b623990ac5fee3612d586baefbe77bdd71e9f91248",
+      "version": "20261020-r0"
+    },
+    "cargo": {
+      "arch": "x86_64",
+      "bytes": 9896019,
+      "sha256": "eaa1dfd15ab820b2667e6744417e0b06857b9d11c5825b09c60996e4be6933f4",
+      "version": "1.100.1-r0"
+    },
+    "gcc": {
+      "arch": "x86_64",
+      "bytes": 60498722,
+      "sha256": "5ddc7e643557f363e2b033108e81ba93b32ec82fc2887cae7394e456723a5f84",
+      "version": "15.2.0-r9"
+    },
+    "gmp": {
+      "arch": "x86_64",
+      "bytes": 220072,
+      "sha256": "2f453d0d7f508170a311cd49bf23024eb36079c2626919fd0d251918d64cde98",
+      "version": "6.3.0-r4"
+    },
+    "isl26": {
+      "arch": "x86_64",
+      "bytes": 915986,
+      "sha256": "782cbf6fb40a40b3a7bdc6d72ed3f9217d61f72aec4caedf8646331b0f0535d2",
+      "version": "0.26-r2"
+    },
+    "jansson": {
+      "arch": "x86_64",
+      "bytes": 49277,
+      "sha256": "510b7e602c913e4a1a1957b764b1191003d49132cad82adf4e3980dd277d9376",
+      "version": "2.15.1-r0"
+    },
+    "libatomic": {
+      "arch": "x86_64",
+      "bytes": 10236,
+      "sha256": "c6fb201728605a2a3b3a336801d317b6d319bc1c7c322b2341fb25ed90423746",
+      "version": "15.2.0-r9"
+    },
+    "libbz2": {
+      "arch": "x86_64",
+      "bytes": 35469,
+      "sha256": "054648db79954c365dd7013697e0c33b065dece1d1cf70119e58f8ec5a11d840",
+      "version": "1.0.8-r6"
+    },
+    "libcrypto3": {
+      "arch": "x86_64",
+      "bytes": 1981258,
+      "sha256": "9c3030ec11ed1e93de79ed2075e2621d3f40595581df91fe75935d70b68a7b1a",
+      "version": "3.5.10-r0"
+    },
+    "libcurl": {
+      "arch": "x86_64",
+      "bytes": 372756,
+      "sha256": "9d5fac45f2cf4828a57a82f92abd01af839316e1060d1e1ed3178648100f4281",
+      "version": "8.24.0-r0"
+    },
+    "libexpat": {
+      "arch": "x86_64",
+      "bytes": 65231,
+      "sha256": "1d397c489b4790fd35ff5d697882d5dfb3b91dc8d28b214812db36f7505760f6",
+      "version": "2.11.0-r0"
+    },
+    "libffi": {
+      "arch": "x86_64",
+      "bytes": 22828,
+      "sha256": "85f6ea7727424c3f9102b5f5809c8b191e211471ff60c765877427c44f38ec36",
+      "version": "3.8.3-r0"
+    },
+    "libgcc": {
+      "arch": "x86_64",
+      "bytes": 80348,
+      "sha256": "fa47fc50c5b1e8d99a4419203b64042d8c022e2d51d53c3770e3931a0ee68c16",
+      "version": "15.2.0-r9"
+    },
+    "libgcc-static": {
+      "arch": "x86_64",
+      "bytes": 2251036,
+      "sha256": "a1afacfc4b1c678f14a1597aa5dc9a68a934ccbcacfb2ec7789a5dffd8f29eae",
+      "version": "15.2.0-r9"
+    },
+    "libgomp": {
+      "arch": "x86_64",
+      "bytes": 153725,
+      "sha256": "4a97a9ebf8d0f54cbfd7cd135367f4bd45f10350b52a8df0239864565177cab1",
+      "version": "15.2.0-r9"
+    },
+    "libidn2": {
+      "arch": "x86_64",
+      "bytes": 104624,
+      "sha256": "a94195a91e5b8fabdd36d15512c105ac57e4ed4e5f17fe9df9a640ab9912d119",
+      "version": "2.3.8-r0"
+    },
+    "libncursesw": {
+      "arch": "x86_64",
+      "bytes": 161284,
+      "sha256": "8b587a65d09ecbd5d83ad02bec88eaacf7c7420539bf4a8597b42c541216dceb",
+      "version": "6.6_p20261114-r0"
+    },
+    "libpanelw": {
+      "arch": "x86_64",
+      "bytes": 5559,
+      "sha256": "da2afccec5890bf43a38973209ce60bc029d9aabdf06c91b651e7eb87652c7b0",
+      "version": "6.6_p20261114-r0"
+    },
+    "libpsl": {
+      "arch": "x86_64",
+      "bytes": 54693,
+      "sha256": "de8ff95a0a92d8820ec6fc35c8d4f70ed5e3bbedb6d7d2454d77f79d5bb778e3",
+      "version": "0.21.5-r3"
+    },
+    "libssh2": {
+      "arch": "x86_64",
+      "bytes": 112935,
+      "sha256": "32a42b4982ba21fef531ed9cc53d5cd1c06078435f7fa118f1ad1f63345c12e1",
+      "version": "1.11.1-r4"
+    },
+    "libssl3": {
+      "arch": "x86_64",
+      "bytes": 383412,
+      "sha256": "6a470f7a398d115425f2e0393408f5e13e6eba2eebb11091f488e51c91e5d5da",
+      "version": "3.5.10-r0"
+    },
+    "libstdc++": {
+      "arch": "x86_64",
+      "bytes": 961412,
+      "sha256": "f4929ec367086be137ccf13149faae1675e3a6d5affaa9ed3bb21d8202c3f37f",
+      "version": "15.2.0-r9"
+    },
+    "libunistring": {
+      "arch": "x86_64",
+      "bytes": 743688,
+      "sha256": "395e8f8778d969718746266339546d9333afec1129993b732f3bacb7ab5254e7",
+      "version": "1.4.2-r0"
+    },
+    "libxml2": {
+      "arch": "x86_64",
+      "bytes": 495895,
+      "sha256": "2d12b169bf6ad8f21c3c380feaffd2e9fdec76dbe1bb4afb392e832e0342a25c",
+      "version": "2.13.9-r5"
+    },
+    "llvm23-libs": {
+      "arch": "x86_64",
+      "bytes": 66237121,
+      "sha256": "7d0676f3bb0ffdca70b6361406451252f142a692ac9077c2e7943e5382a8fe36",
+      "version": "23.1.6-r0"
+    },
+    "mpc1": {
+      "arch": "x86_64",
+      "bytes": 48546,
+      "sha256": "9ed0cea03ed6ffbda84f5a34d53652cd75e2f24af3afb3c398a3d89e93ba4f51",
+      "version": "1.3.1-r1"
+    },
+    "mpdecimal": {
+      "arch": "x86_64",
+      "bytes": 78806,
+      "sha256": "9e3153644bab4d6efff4fbe41ba872852034706bd0b14dca6b6936746af59d11",
+      "version": "4.0.1-r0"
+    },
+    "mpfr4": {
+      "arch": "x86_64",
+      "bytes": 313356,
+      "sha256": "63c36cd475bad2a18d1fc17b96156e31058e3af9f3f66804772847e22ff71bca",
+      "version": "4.2.2-r0"
+    },
+    "musl": {
+      "arch": "x86_64",
+      "bytes": 415514,
+      "sha256": "abd5638563409610d200098550575d482d8d8da2115052659beed0a4d905f688",
+      "version": "1.2.6-r9"
+    },
+    "musl-dev": {
+      "arch": "x86_64",
+      "bytes": 3422658,
+      "sha256": "30d0d96cc1bcd6f13e3efc13af867eb18506174e761f71d20254c51481a79a1b",
+      "version": "1.2.6-r9"
+    },
+    "ncurses-terminfo-base": {
+      "arch": "x86_64",
+      "bytes": 22600,
+      "sha256": "6649525d0ab6e6e0654b7a91b06295e72b97e79cd9b875280680f6fc6a687f4b",
+      "version": "6.6_p20261114-r0"
+    },
+    "nghttp2-libs": {
+      "arch": "x86_64",
+      "bytes": 63605,
+      "sha256": "3e542df1d06b72257c820bf02651de589fe05403bcf2420319ffe2afcd032810",
+      "version": "1.71.0-r0"
+    },
+    "py3-typing-extensions": {
+      "arch": "x86_64",
+      "bytes": 46411,
+      "sha256": "ef65dc74481492c719d6e45d61c1626847af1ed126fe831398d0f14a5150e615",
+      "version": "4.16.0-r0"
+    },
+    "py3-typing-extensions-pyc": {
+      "arch": "x86_64",
+      "bytes": 73604,
+      "sha256": "b7381cf96bf763d6ac8126ad47aad9c1d88c0d32b7aaf3a9e84ecbc1114a29a6",
+      "version": "4.16.0-r0"
+    },
+    "pyc": {
+      "arch": "x86_64",
+      "bytes": 1273,
+      "sha256": "fcc8438e77fbbb036dfc064906d7a9fd7a72a800caa927f327c19760e474bb2f",
+      "version": "3.14.11-r0"
+    },
+    "python3": {
+      "arch": "x86_64",
+      "bytes": 8607469,
+      "sha256": "e7fe22b174ace85288bbd03a67a639f0bc3aab121950666f4afb8a2d13fbb6e2",
+      "version": "3.14.11-r0"
+    },
+    "python3-pyc": {
+      "arch": "x86_64",
+      "bytes": 1331,
+      "sha256": "cb066227f3ac6fe98031d23006df3772e2da8ce2c3244f17bc1e3a797ce382d2",
+      "version": "3.14.11-r0"
+    },
+    "python3-pycache-pyc0": {
+      "arch": "x86_64",
+      "bytes": 4651441,
+      "sha256": "b2a50521a3e431f02d5af91126a7c1c7ece80366cb978a68e1e3c380eca6f28f",
+      "version": "3.14.11-r0"
+    },
+    "readline": {
+      "arch": "x86_64",
+      "bytes": 127192,
+      "sha256": "066658219a8e18f88abefff0dd71d44fabf30b65acb5ed28de03d56edc1d117a",
+      "version": "8.3.3-r1"
+    },
+    "rust": {
+      "arch": "x86_64",
+      "bytes": 77972345,
+      "sha256": "68f683fd97896b3f3133d9b7fcb87cdedeaf82270c5b641d204c1c3ef922ab94",
+      "version": "1.100.1-r0"
+    },
+    "scudo-malloc": {
+      "arch": "x86_64",
+      "bytes": 43207,
+      "sha256": "bb0e1acf36a6c59c8247dc76c99b7f810ef71628fcc21c0be6bea5cf7dad50fc",
+      "version": "23.1.6-r0"
+    },
+    "sqlite-libs": {
+      "arch": "x86_64",
+      "bytes": 891637,
+      "sha256": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+      "version": "3.54.1-r1"
+    },
+    "ssl_client": {
+      "arch": "x86_64",
+      "bytes": 4684,
+      "sha256": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+      "version": "1.38.0-r13"
+    },
+    "xz-libs": {
+      "arch": "x86_64",
+      "bytes": 120378,
+      "sha256": "b83186e63e847012ac95f2edd34e61ccf8a6e117079902d576df775846884d5b",
+      "version": "5.8.5-r0"
+    },
+    "zlib": {
+      "arch": "x86_64",
+      "bytes": 56759,
+      "sha256": "c81f2e580754a6bebb9b3a17034082d35cfa275723d5a27c47e8bfdfab18aca7",
+      "version": "1.4-r0"
+    },
+    "zstd-libs": {
+      "arch": "x86_64",
+      "bytes": 346565,
+      "sha256": "caf4a298cda1f30b9c538dc51cd6871993f4595d2e05c95d611dab305a713b7b",
+      "version": "1.6.0-r1"
+    },
+    "alpine-release": {
+      "version": "3.25.1-r0",
+      "arch": "x86_64",
+      "sha256": "85ecb85cb10062c771184dbc3065f1c859df97ccf1de851188ca50d5ca618bfa",
+      "bytes": 2090
+    },
+    "alpine-keys": {
+      "version": "2.6-r0",
+      "arch": "x86_64",
+      "sha256": "7da53029da16114e6879e074b59ef3f5a8aab42c01865b91c35f3715d3fd6afb",
+      "bytes": 12200
+    }
+  },
+  "APKINDEX.tar.gz": {
+    "bytes": 539215,
+    "sha256": "6a397b9061f1fde3bd7c37234761dbfdc1742f0e2fa96d63fd3f30618d2d422b"
+  },
+  "crate_sizes": {
+    "ahash-0.8.12.crate": 43413,
+    "aho-corasick-1.1.3.crate": 183311,
+    "arrayvec-0.7.8.crate": 33260,
+    "autocfg-1.3.0.crate": 16524,
+    "base64-0.23.1.crate": 93605,
+    "bitflags-2.9.1.crate": 47913,
+    "bitvec-1.0.1.crate": 224375,
+    "bumpalo-3.19.0.crate": 96414,
+    "cfg-if-1.0.0.crate": 7934,
+    "displaydoc-0.2.5.crate": 24219,
+    "enum_dispatch-0.3.13.crate": 29876,
+    "equivalent-1.0.3.crate": 7495,
+    "foldhash-0.2.0.crate": 23329,
+    "form_urlencoded-1.2.2.crate": 9347,
+    "funty-2.0.0.crate": 13160,
+    "getrandom-0.3.3.crate": 49493,
+    "hashbrown-0.17.1.crate": 155512,
+    "heck-0.5.0.crate": 11517,
+    "hex-0.4.3.crate": 13299,
+    "icu_collections-1.5.0.crate": 82762,
+    "icu_locid-1.5.0.crate": 55131,
+    "icu_locid_transform-1.5.0.crate": 29094,
+    "icu_locid_transform_data-1.5.0.crate": 44727,
+    "icu_normalizer-1.5.0.crate": 53113,
+    "icu_normalizer_data-1.5.0.crate": 50561,
+    "icu_properties-1.5.1.crate": 64479,
+    "icu_properties_data-1.5.0.crate": 227993,
+    "icu_provider-1.5.0.crate": 52722,
+    "icu_provider_macros-1.5.0.crate": 6436,
+    "idna-1.1.0.crate": 148747,
+    "idna_adapter-1.2.0.crate": 8206,
+    "indexmap-2.14.0.crate": 104085,
+    "itoa-1.0.11.crate": 10563,
+    "jiter-0.19.0.crate": 652477,
+    "js-sys-0.3.77.crate": 55538,
+    "lexical-parse-float-1.0.6.crate": 194003,
+    "lexical-parse-integer-1.0.6.crate": 37501,
+    "lexical-util-1.0.7.crate": 111747,
+    "libc-0.2.185.crate": 821775,
+    "litemap-0.7.3.crate": 28728,
+    "log-0.4.27.crate": 48120,
+    "lru-0.18.5.crate": 19761,
+    "memchr-2.7.4.crate": 96670,
+    "num-bigint-0.4.6.crate": 102801,
+    "num-integer-0.1.46.crate": 22331,
+    "num-traits-0.2.19.crate": 51631,
+    "once_cell-1.21.3.crate": 34534,
+    "percent-encoding-2.3.2.crate": 11583,
+    "portable-atomic-1.6.0.crate": 140689,
+    "proc-macro2-1.0.107.crate": 59588,
+    "pyo3-0.30.1.crate": 1345706,
+    "pyo3-build-config-0.30.1.crate": 42996,
+    "pyo3-ffi-0.30.1.crate": 93717,
+    "pyo3-macros-0.30.1.crate": 9055,
+    "pyo3-macros-backend-0.30.1.crate": 97593,
+    "quote-1.0.44.crate": 31629,
+    "r-efi-5.2.0.crate": 64764,
+    "radium-0.7.0.crate": 10906,
+    "regex-1.13.1.crate": 157118,
+    "regex-automata-0.4.18.crate": 628707,
+    "regex-syntax-0.8.11.crate": 359055,
+    "serde-1.0.229.crate": 83669,
+    "serde_core-1.0.229.crate": 63100,
+    "serde_derive-1.0.229.crate": 59864,
+    "serde_json-1.0.151.crate": 156556,
+    "smallvec-1.16.2.crate": 34874,
+    "speedate-0.18.0.crate": 42012,
+    "stable_deref_trait-1.2.0.crate": 8054,
+    "strum-0.28.0.crate": 8550,
+    "strum_macros-0.28.0.crate": 30964,
+    "syn-2.0.82.crate": 272300,
+    "syn-3.0.6.crate": 313821,
+    "synstructure-0.13.1.crate": 18327,
+    "tap-1.0.1.crate": 11316,
+    "target-lexicon-0.13.4.crate": 26832,
+    "tinystr-0.7.6.crate": 16971,
+    "unicode-ident-1.0.12.crate": 42168,
+    "url-2.5.8.crate": 86512,
+    "utf16_iter-1.0.5.crate": 9736,
+    "utf8_iter-1.0.4.crate": 10437,
+    "uuid-1.23.4.crate": 62165,
+    "version_check-0.9.5.crate": 15554,
+    "wasi-0.14.2+wasi-0.2.4.crate": 140921,
+    "wasm-bindgen-0.2.100.crate": 48288,
+    "wasm-bindgen-backend-0.2.100.crate": 32111,
+    "wasm-bindgen-macro-0.2.100.crate": 9663,
+    "wasm-bindgen-macro-support-0.2.100.crate": 26243,
+    "wasm-bindgen-shared-0.2.100.crate": 8570,
+    "wit-bindgen-rt-0.39.0.crate": 12241,
+    "write16-1.0.0.crate": 7218,
+    "writeable-0.5.5.crate": 22354,
+    "wyz-0.5.1.crate": 18790,
+    "yoke-0.7.4.crate": 27781,
+    "yoke-derive-0.7.4.crate": 7470,
+    "zerocopy-0.8.25.crate": 252714,
+    "zerocopy-derive-0.8.25.crate": 87671,
+    "zerofrom-0.1.4.crate": 5044,
+    "zerofrom-derive-0.1.4.crate": 8232,
+    "zerovec-0.10.4.crate": 126398,
+    "zerovec-derive-0.10.3.crate": 19438,
+    "zmij-1.0.6.crate": 21298
+  },
+  "pydantic_core-2.50.5.tar.gz": {
+    "bytes": 523285,
+    "sha256": "1e740886083ff95530d694e6a3f09ed914bcf92a496d16acd307c6c3484fc36d"
+  },
+  "pydantic-2.14.4-py3-none-any.whl": {
+    "bytes": 494865,
+    "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+  },
+  "maturin-1.17.3-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.musllinux_1_1_x86_64.whl": {
+    "bytes": 11220637,
+    "sha256": "9b00f3605010486727a61e13927c01ea67f2028a1af50c6f72624c4726a4104f"
+  }
+}
