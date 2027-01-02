@@ -1,0 +1,225 @@
+{
+  "indexes": {
+    "community": "db97581b222969e724340624b363ce54d572d6f9fe95aa45620ba691fa7baebf",
+    "main": "6a397b9061f1fde3bd7c37234761dbfdc1742f0e2fa96d63fd3f30618d2d422b"
+  },
+  "packages": {
+    "alpine-baselayout": {
+      "arch": "x86_64",
+      "bytes": 8291,
+      "repo": "main",
+      "sha256": "63b5c249fa89dbcbe29a0aa1f01d963678b7002de4c00906b1c18f2c48eb30ab",
+      "version": "3.8.0-r0"
+    },
+    "alpine-baselayout-data": {
+      "arch": "x86_64",
+      "bytes": 10799,
+      "repo": "main",
+      "sha256": "3dbb28771844818821ac22a1fc99ebd5fcb99ce2ebc39a5e931773ecde8061c8",
+      "version": "3.8.0-r0"
+    },
+    "alpine-keys": {
+      "arch": "x86_64",
+      "bytes": 12200,
+      "repo": "main",
+      "sha256": "7da53029da16114e6879e074b59ef3f5a8aab42c01865b91c35f3715d3fd6afb",
+      "version": "2.6-r0"
+    },
+    "alpine-release": {
+      "arch": "x86_64",
+      "bytes": 2090,
+      "repo": "main",
+      "sha256": "85ecb85cb10062c771184dbc3065f1c859df97ccf1de851188ca50d5ca618bfa",
+      "version": "3.25.1-r0"
+    },
+    "busybox": {
+      "arch": "x86_64",
+      "bytes": 510490,
+      "repo": "main",
+      "sha256": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+      "version": "1.38.0-r13"
+    },
+    "busybox-binsh": {
+      "arch": "x86_64",
+      "bytes": 1569,
+      "repo": "main",
+      "sha256": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+      "version": "1.38.0-r13"
+    },
+    "ca-certificates-bundle": {
+      "arch": "x86_64",
+      "bytes": 107122,
+      "repo": "main",
+      "sha256": "71e9b0df65600594dd5d68b623990ac5fee3612d586baefbe77bdd71e9f91248",
+      "version": "20261020-r0"
+    },
+    "gdbm": {
+      "arch": "x86_64",
+      "bytes": 31903,
+      "repo": "main",
+      "sha256": "de5d5cfcfd3cc5039e7e4f546cd681f8e00c47e8d824559634c44f279c5d31b4",
+      "version": "1.26-r0"
+    },
+    "icu-data-en": {
+      "arch": "x86_64",
+      "bytes": 1026127,
+      "repo": "main",
+      "sha256": "db3cbff862a15f1d4c8f6beb63d59cded3fe2c3c17e8533caaff8a94dd6c9ca8",
+      "version": "78.3-r0"
+    },
+    "icu-libs": {
+      "arch": "x86_64",
+      "bytes": 1949568,
+      "repo": "main",
+      "sha256": "dc44561d30ae4a3b67c4b474f41479917a635b065729efe519a3027fafdd4fb0",
+      "version": "78.3-r0"
+    },
+    "libcrypto3": {
+      "arch": "x86_64",
+      "bytes": 1981258,
+      "repo": "main",
+      "sha256": "9c3030ec11ed1e93de79ed2075e2621d3f40595581df91fe75935d70b68a7b1a",
+      "version": "3.5.10-r0"
+    },
+    "libgcc": {
+      "arch": "x86_64",
+      "bytes": 80348,
+      "repo": "main",
+      "sha256": "fa47fc50c5b1e8d99a4419203b64042d8c022e2d51d53c3770e3931a0ee68c16",
+      "version": "15.2.0-r9"
+    },
+    "libldap": {
+      "arch": "x86_64",
+      "bytes": 164078,
+      "repo": "main",
+      "sha256": "43e4c352b4e08e7db3a9f8d605c30afb7071f38ff11ec80936d1ec70f12dbf82",
+      "version": "2.6.15-r0"
+    },
+    "libncursesw": {
+      "arch": "x86_64",
+      "bytes": 161284,
+      "repo": "main",
+      "sha256": "8b587a65d09ecbd5d83ad02bec88eaacf7c7420539bf4a8597b42c541216dceb",
+      "version": "6.6_p20261114-r0"
+    },
+    "libpq": {
+      "arch": "x86_64",
+      "bytes": 160967,
+      "repo": "main",
+      "sha256": "43b7a2eb934d94cbdcbb1846c2dfa256bf717aef507394182b645dad3ae002fe",
+      "version": "19.0-r1"
+    },
+    "libsasl": {
+      "arch": "x86_64",
+      "bytes": 65848,
+      "repo": "main",
+      "sha256": "8bc62819ad4a2e90d1bc966865798800eee1ee8ed23134af1bbf0772e67191c9",
+      "version": "2.1.28-r9"
+    },
+    "libssl3": {
+      "arch": "x86_64",
+      "bytes": 383412,
+      "repo": "main",
+      "sha256": "6a470f7a398d115425f2e0393408f5e13e6eba2eebb11091f488e51c91e5d5da",
+      "version": "3.5.10-r0"
+    },
+    "libstdc++": {
+      "arch": "x86_64",
+      "bytes": 961412,
+      "repo": "main",
+      "sha256": "f4929ec367086be137ccf13149faae1675e3a6d5affaa9ed3bb21d8202c3f37f",
+      "version": "15.2.0-r9"
+    },
+    "libxml2": {
+      "arch": "x86_64",
+      "bytes": 495895,
+      "repo": "main",
+      "sha256": "2d12b169bf6ad8f21c3c380feaffd2e9fdec76dbe1bb4afb392e832e0342a25c",
+      "version": "2.13.9-r5"
+    },
+    "lz4-libs": {
+      "arch": "x86_64",
+      "bytes": 79083,
+      "repo": "main",
+      "sha256": "fa9a17f0881ea53b8023db58ecfead825a425422649e159dde078c4a0c34b37d",
+      "version": "1.10.0-r1"
+    },
+    "musl": {
+      "arch": "x86_64",
+      "bytes": 415514,
+      "repo": "main",
+      "sha256": "abd5638563409610d200098550575d482d8d8da2115052659beed0a4d905f688",
+      "version": "1.2.6-r9"
+    },
+    "ncurses-terminfo-base": {
+      "arch": "x86_64",
+      "bytes": 22600,
+      "repo": "main",
+      "sha256": "6649525d0ab6e6e0654b7a91b06295e72b97e79cd9b875280680f6fc6a687f4b",
+      "version": "6.6_p20261114-r0"
+    },
+    "postgresql-common": {
+      "arch": "x86_64",
+      "bytes": 4696,
+      "repo": "main",
+      "sha256": "e8c5505dec1ff56e235c8c20dc46b137ffe1006567c4473a6c5162db153d2e6f",
+      "version": "1.4-r1"
+    },
+    "postgresql17": {
+      "arch": "x86_64",
+      "bytes": 6231974,
+      "repo": "community",
+      "sha256": "ec7622f11909c21c901e4cef2acf81a9c4134e5780dfee4c598e1d86a53714db",
+      "version": "17.12-r1"
+    },
+    "postgresql17-client": {
+      "arch": "x86_64",
+      "bytes": 1401134,
+      "repo": "community",
+      "sha256": "a21baae8c2077a1622ead39c24780f943b3a4177625d1e05fd34de44e5798211",
+      "version": "17.12-r1"
+    },
+    "readline": {
+      "arch": "x86_64",
+      "bytes": 127192,
+      "repo": "main",
+      "sha256": "066658219a8e18f88abefff0dd71d44fabf30b65acb5ed28de03d56edc1d117a",
+      "version": "8.3.3-r1"
+    },
+    "ssl_client": {
+      "arch": "x86_64",
+      "bytes": 4684,
+      "repo": "main",
+      "sha256": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+      "version": "1.38.0-r13"
+    },
+    "tzdata": {
+      "arch": "x86_64",
+      "bytes": 190913,
+      "repo": "main",
+      "sha256": "c893af65b88527d7706486576d8adf8bbced37179d753470737b357c93da95cc",
+      "version": "2026f-r0"
+    },
+    "xz-libs": {
+      "arch": "x86_64",
+      "bytes": 120378,
+      "repo": "main",
+      "sha256": "b83186e63e847012ac95f2edd34e61ccf8a6e117079902d576df775846884d5b",
+      "version": "5.8.5-r0"
+    },
+    "zlib": {
+      "arch": "x86_64",
+      "bytes": 56759,
+      "repo": "main",
+      "sha256": "c81f2e580754a6bebb9b3a17034082d35cfa275723d5a27c47e8bfdfab18aca7",
+      "version": "1.4-r0"
+    },
+    "zstd-libs": {
+      "arch": "x86_64",
+      "bytes": 346565,
+      "repo": "main",
+      "sha256": "caf4a298cda1f30b9c538dc51cd6871993f4595d2e05c95d611dab305a713b7b",
+      "version": "1.6.0-r1"
+    }
+  }
+}

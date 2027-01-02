@@ -14,21 +14,28 @@
     "binary_sha256": "ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37"
   },
   "postgres": {
-    "image": "postgres:17.7-bookworm@sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd"
+    "image": "postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
   },
   "python_runtime": {
-    "image": "python:3.12-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3"
+    "image": "python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"
   },
   "github_cli": {
-    "version": "2.102.0",
-    "url": "https://github.com/cli/cli/releases/download/v2.102.0/gh_2.102.0_linux_amd64.tar.gz",
-    "archive_sha256": "bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386",
-    "binary_sha256": "7469124f706944133d6a169691dd1c6c3511b12e85878d255e044e2948df4c9b"
+    "version": "2.108.0",
+    "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
+    "archive_sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+    "binary_sha256": "2b97bfda7384af0f6015b4dbe90e5179e85d875e0f074d83b29a38c62ac11bba"
   },
   "aws_cli": {
     "version": "2.37.10",
     "url": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.37.10.zip",
     "archive_sha256": "1aaed142cb63294e41ef70431fe9c602dbb869f8a21b6b8fc9d5ffd53b5c9235",
     "pgp_fingerprint": "FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
+  },
+  "alpine": {
+    "busybox-1.38.0-r13.apk": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+    "busybox-binsh-1.38.0-r13.apk": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+    "krb5-libs-1.22.5-r0.apk": "983c76541fd9f466a2c37685e3b0c6214c5646284cfbfcb66a02e149ea87875b",
+    "sqlite-libs-3.54.1-r1.apk": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+    "ssl_client-1.38.0-r13.apk": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f"
   }
 }

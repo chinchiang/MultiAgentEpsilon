@@ -26,9 +26,9 @@
 
 | | A. 獨立 approval-gate job | B. 維持現狀、優化流程 | C. 專用發布 App |
 |---|---|---|---|
-| 核准後成本 | 只重跑 gate 與最終 job（數秒） | 仍整輪重跑（約 8 分鐘） | 不需 CI 重跑，App 收到審查事件即重新發布 |
-| 信任邊界 | **改變**：未核准的候選也會先被評估 | 不變 | 不變（App 不執行候選）；guard 改為只記錄差異 |
-| 需改動 | workflow、`workflow_contract`（第 5 個 job）、發布程式改以評估 job 的 attempt 取證據與 attestation、guard 證據分成差異紀錄與核准紀錄、verifier 的 attempt 規則 | 無程式變更 | 建立並安裝 App、部署主機、規則集改綁 `epsilon/trusted-merge`、guard 證據格式調整 |
+| 核准後成本 | 只重跑 gate 與最終 job（數秒） | 仍整輪重跑（約 8 分鐘） | 核准後仍需成功評估 |
+| 信任邊界 | **改變**：未核准的候選也會先被評估 | 不變 | 保留執行前 guard，App 發布前重查 |
+| 需改動 | workflow、`workflow_contract`（第 5 個 job）、發布程式改以評估 job 的 attempt 取證據與 attestation、guard 證據分成差異紀錄與核准紀錄、verifier 的 attempt 規則 | 無程式變更 | 建立並安裝 App、部署主機、規則集改綁 `epsilon/trusted-merge` |
 | 風險 | 中：信任邊界變更、attempt 綁定改寫 | 低 | 中：外部資源與部署作業 |
 
 ### A. 獨立 approval-gate job
@@ -43,12 +43,18 @@ guard 步驟只記錄差異與 SHA；新增 `approval-gate` job（`needs: evalua
 
 ### C. 專用發布 App
 
-發布程式已實作並在發布前即時重查審查（`publish` 重讀 `review_ids`）。部署後，App 可在收到審查事件時重新驗證最近一次成功的評估並發布 `epsilon/trusted-merge`，不需重跑 CI；搭配把 guard 改為只記錄差異（核准由 App 即時判定），否則 guard 證據的 `TRUSTED_GUARD` 仍會擋下。
+#134 審查草案。保留執行前核准，專用 App 只改變必要檢查來源。免重跑方案須另提設計，待獨立審查決議。
+
+| 事件 | 可執行工作 | 發布條件 |
+|---|---|---|
+| 受保護變更尚未核准 | 可信基準讀取差異與審查狀態，阻擋候選執行 | 禁止發布成功 |
+| 最新 head 已獨立核准 | 重跑完整評估，核對同一次嘗試的證據與簽章 | 發布前重查 head 與核准 |
+| 更新 head 或撤銷核准 | 重新判定，新 head 須重新核准與評估 | 舊證據不能授權新 head |
 
 ## 建議
 
 - **短期採 B**：零程式風險，立即可用，只需調整作者與審查者的操作順序。
-- **中期採 C**：從根本免除重跑，且不讓未核准的候選先被執行；部署指南見[發布器部署文件](trusted-check-publisher.zh-TW.md)。
+- **中期採 C**：分離發布身分，保留執行前核准；部署指南見[發布器部署文件](trusted-check-publisher.zh-TW.md)。
 - **A 只在明確接受「未核准候選先行評估」時採用**，並落實上述額外防護。
 
 ## 需實測的未知點
@@ -93,9 +99,9 @@ guard 步驟只記錄差異與 SHA；新增 `approval-gate` job（`needs: evalua
 
 | | A. Separate approval-gate job | B. Keep the design, improve the process | C. Dedicated publisher App |
 |---|---|---|---|
-| Cost after approval | Rerun only the gate and final job (seconds) | Still a full rerun (about 8 minutes) | No CI rerun; the App republishes on the review event |
-| Trust boundary | **Changes**: unapproved candidates are evaluated first | Unchanged | Unchanged (the App never runs candidates); the guard only records the diff |
-| Changes needed | Workflow, `workflow_contract` (a fifth job), the publisher taking evidence and attestation from the evaluation job's attempt, guard evidence split into a diff record and an approval record, the verifier's attempt rule | No code change | Create and install the App, deploy the host, rebind the ruleset to `epsilon/trusted-merge`, adjust the guard evidence format |
+| Cost after approval | Rerun only the gate and final job (seconds) | Still a full rerun (about 8 minutes) | Successful evaluation after approval required |
+| Trust boundary | **Changes**: unapproved candidates are evaluated first | Unchanged | Keep the pre-execution guard and recheck before publishing |
+| Changes needed | Workflow, `workflow_contract` (a fifth job), the publisher taking evidence and attestation from the evaluation job's attempt, guard evidence split into a diff record and an approval record, the verifier's attempt rule | No code change | Create and install the App, deploy the host, rebind the ruleset to `epsilon/trusted-merge` |
 | Risk | Medium: trust-boundary change, attempt binding rewritten | Low | Medium: external resources and deployment work |
 
 ### A. Separate approval-gate job
@@ -110,12 +116,18 @@ No code change; only the order of operations changes. The author pushes as a dra
 
 ### C. Dedicated publisher App
 
-The publisher is implemented and rechecks reviews live before publishing (`publish` rereads `review_ids`). Once deployed, the App can revalidate the latest successful evaluation on a review event and publish `epsilon/trusted-merge` without a CI rerun. This requires changing the guard to record only the diff (the App decides approval live); otherwise the guard evidence still blocks with `TRUSTED_GUARD`.
+Review draft for #134. Keep approval before execution. The dedicated App changes the check source only. Eliminating reruns requires a separate proposal and independent review.
+
+| Event | Permitted work | Publication |
+|---|---|---|
+| Protected change pending approval | Trusted base reads the diff and reviews, blocking candidate execution | No success |
+| Latest head independently approved | Rerun full evaluation and verify evidence and attestation from the same attempt | Recheck head and approval before publishing |
+| Head changes or approval revoked | Reevaluate eligibility. A new head needs fresh approval and evaluation | Old evidence cannot authorize a new head |
 
 ## Recommendation
 
 - **Short term, B**: no code risk, usable now, only the author's and reviewer's order of operations changes.
-- **Medium term, C**: removes the rerun at its root without evaluating unapproved candidates; see the [publisher deployment guide](trusted-check-publisher.zh-TW.md#en).
+- **Medium term, C**: separates publisher identity while keeping pre-execution approval; see the [publisher deployment guide](trusted-check-publisher.zh-TW.md#en).
 - **Adopt A only after explicitly accepting that unapproved candidates are evaluated first**, with the extra safeguards above.
 
 ## Unknowns to test

@@ -390,6 +390,34 @@ def test_janitor_keeps_latest_pointer_on_the_newer_run(tmp_path, monkeypatch):
 class FakeDocker:
     """Docker CLI 邊界的假實作，只認得 janitor 需要的 ps／inspect／rm。 / Fake Docker CLI boundary for the janitor's ps/inspect/rm."""
 
+    @staticmethod
+    def cli(directory, monkeypatch, *responses):
+        """逐次回應 Docker 命令並記錄參數。 / Record Docker arguments and serve ordered CLI responses."""
+        executable = directory / "docker"
+        log = directory / "calls.jsonl"
+        executable.write_text(f"#!{sys.executable} -IS\nresponses = {responses!r}\n" + r"""
+import json
+from pathlib import Path
+import sys
+log = Path(__file__).with_name("calls.jsonl")
+index = len(log.read_text().splitlines()) if log.exists() else 0
+args = sys.argv[2:]
+with log.open("a") as stream:
+    print(json.dumps(args), file=stream)
+action, code, output = responses[index]
+assert args[0] == action
+if action == "exec":
+    sys.stdin.buffer.read()
+if action == "build" and not code:
+    Path(args[args.index("--iidfile") + 1]).write_text("sha256:" + "0"*64)
+print("synthetic-docker-error", file=sys.stderr)
+sys.stdout.buffer.write(output)
+sys.exit(code)
+""")
+        executable.chmod(0o755)
+        monkeypatch.setenv("PATH", str(directory))
+        return lambda: [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
     def __init__(self, *containers, rm_fails=False, vanished=()):
         self.containers = {c['Id']: c for c in containers}
         self.removed = []
@@ -582,3 +610,139 @@ def test_audit_resume_refuses_symlink_and_finish_defers_cleanup_handoff(tmp_path
     report.symlink_to(target)
     with pytest.raises(OSError):
         AuditRun.resume(tmp_path, run_id)
+
+
+@pytest.mark.parametrize("mode", ["create", "stopped", "running"])
+def test_database_refuses_an_unverified_image_before_start_or_reuse(tmp_path, monkeypatch, mode):
+    from scripts import dev_db
+    from tests.isolation_evidence import write_runtime
+    write_runtime(tmp_path, ROOT)
+    monkeypatch.setattr(dev_db, "ROOT", tmp_path)
+    monkeypatch.setattr(dev_db, "STATE", tmp_path / ".state/db.json")
+    identifier = "d"*64
+    wrong = {"Id": identifier, "Image": "sha256:" + "c"*64, "State": {"Running": mode == "running"},
+             "Config": {"Labels": {"epsilon.fixture": "synthetic-only"}}}
+
+    class DatabaseDocker(FakeDocker):
+        def __call__(self, *args, **kwargs):
+            if args[:2] == ("network", "inspect"):
+                return subprocess.CompletedProcess(args, 0, json.dumps([{"Labels": wrong["Config"]["Labels"]}]))
+            if args[0] == "create":
+                assert "--pull=never" in args
+                self.containers[identifier] = wrong
+                return subprocess.CompletedProcess(args, 0, identifier + "\n")
+            return super().__call__(*args, **kwargs)
+
+    docker = DatabaseDocker()
+    if mode != "create":
+        docker.containers[dev_db.NAME] = wrong
+        dev_db.STATE.write_text("{}")
+    monkeypatch.setattr(dev_db, "docker", docker)
+    with pytest.raises(RuntimeError, match="database image"):
+        dev_db.start()
+    assert docker.removed == ([identifier] if mode == "create" else [])
+    assert not (tmp_path / ".state/postgres.env").exists()
+
+
+@pytest.mark.parametrize("change", ["state", "runtime", "database", "pointer"])
+def test_runtime_inventory_mismatch_refused_before_docker(tmp_path, monkeypatch, change):
+    from scripts import dev_db
+    from tests.isolation_evidence import write_runtime
+    output = write_runtime(tmp_path, ROOT)
+    if change == "state":
+        path = tmp_path / ".state/runtime-image.json"
+        state = json.loads(path.read_text())
+        state["image_id"] = "sha256:" + "c"*64
+        path.write_text(json.dumps(state))
+    elif change == "pointer":
+        (output.parent / "runtime-build-latest.txt").write_text("unrelated")
+    else:
+        path = output / f"sbom-{change}.cdx.json"
+        path.write_bytes(path.read_bytes()+b" ")
+    monkeypatch.setattr(dev_db, "ROOT", tmp_path)
+    monkeypatch.setattr(isolation, "ROOT", tmp_path)
+    monkeypatch.setattr(dev_db, "docker", lambda *a, **kw: pytest.fail("unexpected Docker call"))
+    monkeypatch.setattr(isolation, "docker", lambda *a, **kw: pytest.fail("unexpected Docker call"))
+    with pytest.raises(ValueError):
+        dev_db.start()
+    with pytest.raises(ValueError):
+        isolation.run_isolated(tmp_path)
+
+
+def test_security_worker_rejects_other_attempt_before_isolation(tmp_path, monkeypatch):
+    from tests.isolation_evidence import write_runtime
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    write_runtime(tmp_path, ROOT)
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    command = [sys.executable, "-I", "-c", """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from security_harness.runtime_images import runtime_images
+try:
+    runtime_images(Path.cwd())
+except ValueError as exc:
+    if "another workflow attempt" in str(exc):
+        Path("rejected").touch()
+""", str(ROOT)]
+    supervise(tmp_path, AuditRun(tmp_path, 'security'), command, 10, no_containers)
+    assert (tmp_path / "rejected").exists()
+
+
+@pytest.mark.parametrize("change", ["none", "id", "port", "image"])
+def test_database_readiness_binds_verified_container(tmp_path, monkeypatch, change):
+    from contextlib import nullcontext
+    from scripts import dev_db
+    from tests.isolation_evidence import write_runtime
+
+    output = write_runtime(tmp_path, ROOT)
+    monkeypatch.setattr(dev_db, "ROOT", tmp_path)
+    monkeypatch.setattr(dev_db, "STATE", tmp_path / ".state/db.json")
+    dev_db.STATE.write_text("{}")
+    identifier = "d" * 64
+    binding = {"HostIp": "127.0.0.1", "HostPort": "55432"}
+    current = {"Id": identifier, "Image": "sha256:" + "b"*64, "State": {"Running": True},
+               "Config": {"Labels": {"epsilon.fixture": "synthetic-only"}},
+               "NetworkSettings": {"Ports": {"5432/tcp": [binding]}}}
+
+    class DatabaseDocker(FakeDocker):
+        def __call__(self, *args, **kwargs):
+            if args[0] == "exec":
+                assert args[1] == identifier
+                if change == "id":
+                    current["Id"] = "e"*64
+                if change == "port":
+                    binding["HostPort"] = "55433"
+                if change == "image":
+                    current["Image"] = "sha256:" + "c"*64
+                return subprocess.CompletedProcess(args, 0)
+            return super().__call__(*args, **kwargs)
+
+    docker = DatabaseDocker(current)
+    docker.containers[dev_db.NAME] = current
+    monkeypatch.setattr(dev_db, "docker", docker)
+    monkeypatch.setattr(dev_db.socket, "create_connection", lambda *a, **kw: nullcontext())
+    with nullcontext() if change == "none" else pytest.raises(RuntimeError):
+        dev_db.start()
+    assert (output / "database-start.json").exists() == (change == "none")
+    assert not docker.removed
+
+
+def test_runtime_rejects_unpinned_base_even_when_build_matches(tmp_path):
+    from tests.isolation_evidence import write_runtime
+    from security_harness.runtime_images import INPUTS, runtime_images
+
+    source = tmp_path / 'source'
+    for name in INPUTS:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / name).read_bytes())
+    lock = source / 'security/tools.lock.json'
+    tools = json.loads(lock.read_text())
+    tools['postgres']['image'] = 'postgres:17-alpine'
+    lock.write_text(json.dumps(tools))
+    write_runtime(tmp_path, source)
+    with pytest.raises(ValueError, match='invalid image reference'):
+        runtime_images(tmp_path)

@@ -189,3 +189,11 @@ def test_a_hidden_bypass_list_beside_a_visible_empty_one_is_still_unknown():
     visible['id'] = 2
     result = monitor_ruleset.assess(BRANCH, [hidden, visible])
     assert (result['decision'], result['failed'], result['unknown']) == ('ERROR', [], ['no_bypass'])
+
+
+def test_actions_without_dedicated_token_reports_configuration_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GH_TOKEN", "")
+    output = tmp_path / "result.json"
+    assert monitor_ruleset.main(["--output", str(output)]) == 1
+    assert json.loads(output.read_text())["errors"] == ["MissingRulesetToken"]

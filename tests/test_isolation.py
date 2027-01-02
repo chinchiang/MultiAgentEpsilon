@@ -1,7 +1,6 @@
 import shutil
 import subprocess
 import json
-import hashlib
 import socket
 from pathlib import Path
 
@@ -61,19 +60,9 @@ else:
 
 
 def test_candidate_dependency_change_refused_before_container_start(tmp_path, monkeypatch):
+    from tests.isolation_evidence import write_runtime
     baseline = tmp_path / "baseline"
-    baseline.mkdir()
-    paths = {"requirements.lock": "lock_sha256", "security/runtime/server.py": "server_sha256",
-             "scripts/build_runtime.py": "builder_sha256", "security/runtime/request.py": "request_sha256"}
-    runtime = {"image_id": "unused", "base_image": json.loads((ROOT / "security/tools.lock.json").read_text())["python_runtime"]["image"]}
-    for name, key in paths.items():
-        target = baseline / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((ROOT / name).read_bytes())
-        runtime[key] = hashlib.sha256(target.read_bytes()).hexdigest()
-    (baseline / "security/tools.lock.json").write_bytes((ROOT / "security/tools.lock.json").read_bytes())
-    (baseline / ".state").mkdir()
-    (baseline / ".state/runtime-image.json").write_text(json.dumps(runtime))
+    write_runtime(baseline, ROOT)
     candidate = tmp_path / "candidate"
     candidate.mkdir()
     (candidate / "requirements.lock").write_text("changed dependency lock")
@@ -146,10 +135,10 @@ def test_isolation_the_worker_records_satisfies_the_gate_contract():
     from security_harness.isolation import verify_container
     from security_harness.results import validate_isolation
     database = inspected()
-    database["Config"]["User"] = "999:999"
+    database["Config"]["User"] = "70:70"
     evidence = {**verify_container(inspected(), user="10001:10001", image_id="sha256:" + "a" * 64,
                                    mounts=EXPECTED_MOUNTS, tmpfs={"/tmp": "rw,size=16m"}),
-                "database": verify_container(database, user="999:999", image_ref="ref", mounts=EXPECTED_MOUNTS,
+                "database": verify_container(database, user="70:70", image_ref="ref", mounts=EXPECTED_MOUNTS,
                                              tmpfs={"/tmp": "rw,size=16m"}),
                 "candidate_lock_sha256": "b" * 64, "runtime_lock_sha256": "b" * 64, "bridge_attempts": 2}
     validate_isolation(evidence)
@@ -467,3 +456,110 @@ def test_fixture_database_encapsulates_role_snapshot_restore_and_session_sql():
     db.restore({"users": [], "items": fixture_database.seeded_items(), "sessions": []})
     db.insert_session({"token_hash": "h", "user_id": "alice", "expires_at": "2026-01-01T00:00:00Z"})
     assert conn.log[-1] == ("INSERT INTO sessions VALUES (%s,%s,%s)", ("h", "alice", "2026-01-01T00:00:00Z"))
+
+
+def test_database_identity_matches_alpine_postgres(tmp_path):
+    from security_harness.isolation import isolated_database_command
+
+    command, _, _ = isolated_database_command(tmp_path, "db", "a"*32, "sha256:" + "b"*64, "fixture")
+    assert command[command.index("--user") + 1] == "70:70"
+    assert "/var/lib/postgresql/data:rw,uid=70,gid=70,size=256m" in command
+    assert "/tmp:rw,uid=70,gid=70,size=16m" in command
+
+
+def test_runtime_bootstrap_only_accepts_pinned_installer(tmp_path):
+    from scripts.bootstrap import verify_build_lock
+    from security_harness.preflight import parse_lock
+    lock = ROOT / "requirements-build.lock"
+    assert [r["name"] for r in parse_lock(lock)] == ["pip"]
+    changed = tmp_path / "build.lock"
+    changed.write_text(lock.read_text().replace("pip==", "other=="))
+    with pytest.raises(ValueError, match="unexpected build tools"):
+        verify_build_lock(changed, {})
+
+
+@pytest.mark.parametrize("change", ["clean", "extra", "missing", "wrong-version", "duplicate"])
+def test_runtime_inventory_matches_approved_packages(change):
+    from scripts.build_runtime import verify_runtime_inventory
+    rows = [{"purl": "pkg:pypi/example-pkg@1", "name": "example_pkg", "version": "1"}]
+    if change == "missing":
+        rows.clear()
+    elif change == "extra":
+        rows.append({"purl": "pkg:pypi/pip@1", "name": "pip", "version": "1"})
+    elif change == "wrong-version":
+        rows[0]["version"] = "2"
+    elif change == "duplicate":
+        rows.append(rows[0])
+    if change == "clean":
+        verify_runtime_inventory({"components": rows}, [("example-pkg", "1")])
+    else:
+        with pytest.raises(ValueError, match="runtime package inventory"):
+            verify_runtime_inventory({"components": rows}, [("example-pkg", "1")])
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "path", "digest"])
+def test_offline_image_rejects_invalid_apks(tmp_path, monkeypatch, change):
+    from scripts import build_runtime
+
+    tools = json.loads((ROOT / "security/tools.lock.json").read_text())
+    pins = tools["alpine"]
+    name = next(iter(pins))
+    if change == "missing":
+        del pins[name]
+    elif change == "duplicate":
+        pins["busybox-1.0-r1.apk"] = pins[name]
+    elif change == "path":
+        pins["../" + name] = pins.pop(name)
+    else:
+        (tmp_path / ".state/apk").mkdir(parents=True)
+        (tmp_path / ".state/apk" / name).write_bytes(b"changed")
+    monkeypatch.setattr(build_runtime, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="APK"):
+        build_runtime.patched_base(tmp_path, tools, "python_runtime")
+
+
+@pytest.mark.parametrize("state", ["present", "missing", "wrong", "malformed"])
+def test_base_image_is_checked_before_offline_build(monkeypatch, tmp_path, state):
+    from scripts import build_runtime
+
+    from security_harness.image_scan import pinned_images
+    pin = pinned_images(ROOT / "security/tools.lock.json")[0]
+    expected = pin["name"] + "@sha256:" + pin["digest"]
+    from tests.test_lifecycle import FakeDocker
+    refs = {"wrong": ["other"], "malformed": expected}.get(state, [expected])
+    responses = [("image", 1, b""), ("pull", 0, b"")] if state == "missing" else []
+    calls_for = FakeDocker.cli(tmp_path, monkeypatch, *responses, ("image", 0, json.dumps(refs).encode()))
+    if state in ("wrong", "malformed"):
+        with pytest.raises(ValueError, match="base image digest mismatch"):
+            build_runtime.prepare_base(pin)
+    else:
+        build_runtime.prepare_base(pin)
+    calls = calls_for()
+    assert all(command[-1] == pin["ref"] for command in calls)
+    assert len(calls) == (3 if state == "missing" else 1)
+    if state == "missing":
+        assert calls[1][-2] == "pull" and calls[0] == calls[2]
+
+
+@pytest.mark.parametrize("change", ["clean", "missing", "hash", "test-tool"])
+def test_runtime_subset_must_match_full_lock_except_test_tools(tmp_path, change):
+    from scripts.build_runtime import TEST_ONLY, runtime_requirements, verify_runtime_subset
+
+    full = tmp_path / "requirements.lock"
+    packages = ["demo-one", "demo-two", *sorted(TEST_ONLY)]
+    full.write_text("".join(name + "==1 --hash=sha256:" + "b"*64 + "\n" for name in packages))
+    subset = tmp_path / "runtime.lock"
+    text, excluded = runtime_requirements(full.read_text())
+    if change == "missing":
+        text = text.split("\n", 1)[1]
+    elif change == "hash":
+        text = text.replace("b"*64, "a"*64, 1)
+    elif change == "test-tool":
+        text = full.read_text()
+    subset.write_text(text)
+    if change == "clean":
+        assert verify_runtime_subset(full, subset) == [("demo-one", "1"), ("demo-two", "1")]
+        assert set(excluded) == TEST_ONLY
+    else:
+        with pytest.raises(ValueError, match="runtime lock subset"):
+            verify_runtime_subset(full, subset)

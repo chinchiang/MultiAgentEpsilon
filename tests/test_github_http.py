@@ -96,3 +96,18 @@ def test_only_the_exact_revocation_call_is_reserved(method, url):
     transport = spent(None, by='deadline')
     with pytest.raises(Denied, match='^API_BUDGET$'):
         transport.raw(url, method, {} if method == 'POST' else None)
+
+
+def test_rate_limit_response_is_closed(monkeypatch):
+    from urllib.error import HTTPError
+
+    transport = GitHub('token')
+    error = HTTPError(CHECK_RUNS, 403, 'limited', {'Retry-After': '5'}, None)
+
+    def reject(request, timeout):
+        raise error
+
+    monkeypatch.setattr(transport.opener, 'open', reject)
+    with pytest.raises(Denied, match='^GITHUB_RATE_LIMIT$'):
+        transport.raw(CHECK_RUNS)
+    assert error.closed

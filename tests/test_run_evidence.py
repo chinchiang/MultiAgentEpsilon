@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 import sys
@@ -7,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from scripts import bootstrap, preflight, run_security
 from security_harness import image_scan as image_module, isolation
+from tests.image_evidence import report as image_report
 from security_harness.audit import AuditRun
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +21,34 @@ def fixture_root(tmp_path):
     return tmp_path
 
 
+def install_test_scanner(root, offline=None):
+    lock = root / "security/tools.lock.json"
+    tools = json.loads(lock.read_text())
+    binary = root / ".tools/trivy"
+    binary.parent.mkdir()
+    replies = {pin["ref"]: image_report(pin).decode() for pin in image_module.pinned_images(lock)}
+    from datetime import datetime, timezone
+    replies["--download-db-only"] = ""
+    replies["json"] = json.dumps({"Version": "0.77.0", "VulnerabilityDB": {
+        "Version": 2, "UpdatedAt": datetime.now(timezone.utc).isoformat()}})
+    if offline is not None:
+        # 突變測試禁止子程序，只在程序介面提供同一組回應。 / Mutation tests forbid subprocesses. Supply identical replies at the process interface.
+        offline.setattr(image_module, "bounded_output", lambda command, *a, **kw: replies[command[-1]].encode())
+    binary.write_text(f"#!{sys.executable} -I\nimport sys\nprint({replies!r}[sys.argv[-1]])\n")
+    binary.chmod(0o755)
+    tools["trivy"]["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    lock.write_text(json.dumps(tools))
+    return binary
+
+
+def test_changed_scanner_rejected_before_use(tmp_path):
+    root = fixture_root(tmp_path)
+    binary = install_test_scanner(root)
+    binary.write_bytes(b"changed")
+    with pytest.raises(image_module.ImageIdentityError):
+        image_module.verified_scanner(root)
+
+
 def report(root):
     reports = list((root / "artifacts").glob("*/report.json"))
     assert len(reports) == 1
@@ -28,13 +58,12 @@ def report(root):
 @pytest.mark.parametrize("cases", [[{"case": "fake", "passed": True}], [{"case": "fake", "passed": True}] * 14])
 def test_orchestrator_blocks_incomplete_worker_output(tmp_path, monkeypatch, cases):
     monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    install_test_scanner(tmp_path, offline=monkeypatch)
     audit = AuditRun(tmp_path, "security")
     run_security.plan(audit, tmp_path, "fixed")
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
-    monkeypatch.setattr(run_security, "image_scan",
-                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 0, json.dumps({"cases": cases, "isolation": {}}), "")):
         assert run_security.main(audit) == 1
@@ -47,13 +76,12 @@ def test_isolation_worker_receives_the_outer_timeout_as_its_budget(tmp_path, mon
     # worker 依同一個 RoE 期限安排重跑；兩者不同步時，重跑可能被外層逾時截斷。 / The worker plans its repeat against the
     # same RoE deadline; if the two drift apart, the outer timeout can cut the repeat short.
     monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    install_test_scanner(tmp_path)
     audit = AuditRun(tmp_path, "security")
     run_security.plan(audit, tmp_path, "fixed")
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
-    monkeypatch.setattr(run_security, "image_scan",
-                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     max_seconds = json.loads((ROOT / "security/roe.json").read_text())["max_seconds"]
     with patch.object(run_security, "run_isolation_worker",
@@ -126,13 +154,12 @@ def test_cancellation_retains_incomplete_gates(tmp_path, monkeypatch):
 
 def test_timeout_cleans_owned_isolation_and_records_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    install_test_scanner(tmp_path)
     audit = AuditRun(tmp_path, "security")
     run_security.plan(audit, tmp_path, "fixed")
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
-    monkeypatch.setattr(run_security, "image_scan",
-                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     cleaned = []
     monkeypatch.setattr(isolation, "cleanup_run", cleaned.append)
     with patch.object(run_security, "run_isolation_worker", side_effect=subprocess.TimeoutExpired("worker", 120)):
@@ -190,11 +217,7 @@ def test_g1_image_scan_runs_the_pinned_scanner_binary(tmp_path, monkeypatch):
     # 以假掃描器走完整 G1 接線：pin、掃描與 SBOM 都用真實程式，只替換執行檔。 / A fake scanner drives the full
     # G1 wiring: pins, scan and SBOM all run the real code, with only the executable replaced.
     root = fixture_root(tmp_path)
-    tools = root / ".tools"
-    tools.mkdir()
-    script = tools / "trivy"
-    script.write_text("#!/bin/sh\necho '{\"Results\": []}'\n")
-    script.chmod(0o755)
+    install_test_scanner(root)
     monkeypatch.setattr(run_security, "ROOT", root)
     audit = AuditRun(root, "security")
     run_security.plan(audit, root, "fixed")
@@ -242,13 +265,12 @@ def test_worker_failure_keeps_only_identifier_shaped_fields(stdout, expected):
 
 def test_failed_authorization_worker_records_its_error_type_and_failed_checks(tmp_path, monkeypatch):
     monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    install_test_scanner(tmp_path)
     audit = AuditRun(tmp_path, "security")
     run_security.plan(audit, tmp_path, "fixed")
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
-    monkeypatch.setattr(run_security, "image_scan",
-                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     failure = json.dumps({"error_type": "IsolationMismatch", "failed_checks": ["mounts"]})
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 1, failure, "")):
@@ -446,13 +468,12 @@ def test_bridge_deadline_in_the_authorization_worker_is_recorded_as_a_timeout(tm
     # 橋接逾時是基礎設施逾時，不是一般錯誤，也不是證據不符。 / A bridge deadline is an infrastructure timeout, not a
     # generic error and not mismatched evidence.
     monkeypatch.setattr(run_security, "ROOT", fixture_root(tmp_path))
+    install_test_scanner(tmp_path)
     audit = AuditRun(tmp_path, "security")
     run_security.plan(audit, tmp_path, "fixed")
     monkeypatch.setattr(run_security, "verify", lambda *a: ["synthetic"])
     monkeypatch.setattr(run_security, "dependency_scan", lambda *a: {"findings": [], "sbom": {}})
     monkeypatch.setattr(run_security, "scan", lambda *a, **k: {"targets": 1, "findings": []})
-    monkeypatch.setattr(run_security, "image_scan",
-                        lambda lock, **k: image_module.scan(lock, runner=lambda pin: b'{"Results": []}'))
     monkeypatch.setattr(isolation, "cleanup_run", lambda *a: None)
     failure = json.dumps({"error_type": "DeadlineExceeded", "failed_checks": []})
     with patch.object(run_security, "run_isolation_worker", return_value=subprocess.CompletedProcess([], 1, failure, "")):
@@ -463,3 +484,95 @@ def test_bridge_deadline_in_the_authorization_worker_is_recorded_as_a_timeout(tm
     assert record["worker_failure"] == {"error_type": "DeadlineExceeded", "failed_checks": []}
     assert data["decision"] == "BLOCK" and "AUTH: TIMEOUT" in data["reasons"]
     assert not any("AUTH: invalid" in reason for reason in data["reasons"])
+
+
+@pytest.mark.parametrize("state", ["valid", "wrong-image", "empty"])
+def test_runtime_inventory_is_bound_to_built_image(tmp_path, state):
+    root = fixture_root(tmp_path)
+    binary = install_test_scanner(root)
+    image_id = "sha256:" + "a" * 64
+    inventory = {"bomFormat": "CycloneDX", "specVersion": "1.7", "version": 1, "metadata": {"component": {
+        "name": image_id if state != "wrong-image" else "other", "type": "container"}},
+        "components": [] if state == "empty" else [{"name": "python", "type": "library"}]}
+    raw = json.loads(json.dumps(inventory))
+    raw["metadata"]["component"]["externalReferences"] = [{"url": "https://example.invalid"}]
+    if raw["components"]:
+        raw["components"][0]["properties"] = [{"name": "location", "value": "/local/path"}]
+    binary.write_text(f"#!/bin/sh\necho '{json.dumps(raw)}'\n")
+    lock = root / "security/tools.lock.json"
+    tools = json.loads(lock.read_text())
+    tools["trivy"]["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    lock.write_text(json.dumps(tools))
+    if state == "valid":
+        assert image_module.runtime_sbom(root, image_id) == inventory
+    else:
+        with pytest.raises(image_module.ImageCoverageError):
+            image_module.runtime_sbom(root, image_id)
+
+
+@pytest.mark.parametrize("age", [-1, 0, 48, 49])
+def test_scanner_database_freshness(tmp_path, age):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    stamp = (now - timedelta(hours=age)).isoformat()
+    binary = tmp_path / "trivy"
+    output = {"Version": "0.77.0", "VulnerabilityDB": {"Version": 2, "UpdatedAt": stamp}}
+    binary.write_text(f"#!/bin/sh\necho '{json.dumps(output)}'\n")
+    binary.chmod(0o755)
+    if 0 <= age <= 48:
+        assert image_module.database_identity(binary, now)["updated_at"] == stamp
+    else:
+        with pytest.raises(image_module.ImageCoverageError):
+            image_module.database_identity(binary, now)
+
+
+@pytest.mark.parametrize("operation", ["pull", "build"])
+@pytest.mark.parametrize("fail", [False, True])
+def test_docker_build_output_stays_out_of_logs(tmp_path, monkeypatch, capfd, operation, fail):
+    from scripts import build_runtime
+
+    pin = image_module.pinned_images(ROOT / "security/tools.lock.json")[0]
+    from tests.test_lifecycle import FakeDocker
+    result = (operation, 7 if fail else 0, b"synthetic-docker-stdout")
+    refs = json.dumps([pin["name"] + "@sha256:" + pin["digest"]]).encode()
+    responses = [("image", 1, b""), result, ("image", 0, refs)] if operation == "pull" else [result]
+    calls = FakeDocker.cli(tmp_path, monkeypatch, *responses)
+
+    def run():
+        if operation == "pull":
+            return build_runtime.prepare_base(pin)
+        return build_runtime.build_image(tmp_path / "context", "runtime")
+
+    if fail:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            run()
+        assert error.value.returncode == 7
+        assert error.value.stdout is None and error.value.stderr is None
+    elif operation == "build":
+        assert run() == "sha256:" + "0"*64
+    else:
+        run()
+        assert [args[0] for args in calls()] == ["image", "pull", "image"]
+    assert capfd.readouterr() == ("", "")
+
+
+def test_failed_docker_pull_records_only_redacted_failure(tmp_path, monkeypatch, capfd):
+    from scripts import build_runtime
+    from security_harness.runtime_images import INPUTS
+
+    for name in INPUTS:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / name).read_bytes())
+    from tests.test_lifecycle import FakeDocker
+    FakeDocker.cli(tmp_path, monkeypatch, ("image", 1, b""), ("pull", 7, b"synthetic-docker-out"))
+    monkeypatch.setattr(build_runtime, "ROOT", tmp_path)
+    assert build_runtime.main([]) == 1
+    artifacts = tmp_path / "artifacts"
+    run_id = (artifacts / "runtime-build-latest.txt").read_text().strip()
+    raw = (artifacts / run_id / "report.json").read_text()
+    report = json.loads(raw)
+    assert report["decision"] == "BLOCK" and report["execution"] == "ERROR"
+    assert report["errors"] == [{"stage": "runtime-build", "error_type": "CalledProcessError"}]
+    assert "synthetic-docker" not in raw
+    assert capfd.readouterr() == ("", "")

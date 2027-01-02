@@ -1,0 +1,69 @@
+--- a/requirements.lock
++++ b/requirements.lock
+@@ -278,6 +278,4 @@
+     #   fastapi
+-    #   psycopg
+     #   pydantic
+     #   pydantic-core
+-    #   starlette
+     #   typing-inspection
+--- a/scripts/bootstrap.py
++++ b/scripts/bootstrap.py
+@@ -198,4 +198,4 @@
+     audit.stage("configuration")
+-    if sys.version_info[:2] != (3, 12):
+-        raise RuntimeError("use Python 3.12 for the pinned lock")
++    if sys.version_info[:2] != (3, 14):
++        raise RuntimeError("use Python 3.14 for the pinned lock")
+     policy = json.loads((ROOT / "security/policy.json").read_text())
+@@ -265,4 +265,5 @@
+                           "--dest", str(wheels)], env=env)
+-    stage_apks(tools)
+-    download_runtime_wheels(base, env)
++    if os.environ.get("EPSILON_314_SUITE") != "mutation":
++        stage_apks(tools)
++        download_runtime_wheels(base, env)
+     run_quiet(base + ["install", "--no-index", "--find-links", str(wheels), "--only-binary=:all:",
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -11,6 +11,6 @@
+
+-if sys.version_info[:2] != (3, 12):
+-    # lock 只為 Python 3.12 鎖定；其他版本的結果不能代表可信基準。 / The lock is pinned for Python 3.12 only;
++if sys.version_info[:2] != (3, 14):
++    # lock 只為 Python 3.14 鎖定；其他版本的結果不能代表可信基準。 / The lock is pinned for Python 3.14 only;
+     # results on another interpreter do not represent the trusted baseline.
+-    pytest.exit("use the repository .venv (Python 3.12) / 請使用儲存庫 .venv（Python 3.12）", returncode=4)
++    pytest.exit("use the repository .venv (Python 3.14) / 請使用儲存庫 .venv（Python 3.14）", returncode=4)
+
+--- a/security/tools.lock.json
++++ b/security/tools.lock.json
+@@ -19,3 +19,3 @@
+   "python_runtime": {
+-    "image": "python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc"
++    "image": "python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193"
+   },
+--- a/scripts/build_runtime.py
++++ b/scripts/build_runtime.py
+@@ -94,3 +94,3 @@
+     run_quiet_docker('build', '--network=none', '--iidfile', str(iid),
+-                     '--tag', f'epsilon-trusted-{role}:local', str(context), env=env, timeout=600)
++                     str(context), env=env, timeout=600)
+     return iid.read_text().strip()
+@@ -130,3 +130,3 @@
+ COPY requirements.lock /requirements.lock
+-RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements.lock && python -m pip --isolated check && python -m pip --isolated uninstall --yes --root-user-action=ignore pip && rm -rf /usr/local/lib/python3.12/ensurepip /wheels /requirements.lock /requirements-build.lock
++RUN python -m pip --isolated install --no-index --find-links=/wheels --only-binary=:all: --no-deps --require-hashes --root-user-action=ignore -r /requirements.lock && python -m pip --isolated check && python -m pip --isolated uninstall --yes --root-user-action=ignore pip && rm -rf /usr/local/lib/python3.14/ensurepip /wheels /requirements.lock /requirements-build.lock
+ COPY server.py /opt/epsilon/server.py
+--- a/security_harness/runtime_images.py
++++ b/security_harness/runtime_images.py
+@@ -59,3 +59,3 @@
+     return {filename: digest for filename, digest in apk_files(tools).items()
+-            if role != "database" or not filename.startswith("sqlite-libs-")}
++            if (role != "database" or not filename.startswith("sqlite-libs-")) and (role != "runtime" or not filename.startswith("krb5-libs-"))}
+
+@@ -89,2 +89,4 @@
+     installed = {f"{name}-{version}.apk" for (source, name), (version, _) in packages.items() if source == "alpine"}
++    if role == "runtime" and ("alpine", "krb5-libs") in packages:
++        raise ValueError("unexpected Kerberos package")
+     if not role_apks(tools, role).keys() <= installed:

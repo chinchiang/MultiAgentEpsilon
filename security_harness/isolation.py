@@ -5,7 +5,6 @@ Networkless candidate and DB containers; oracle and evidence stay on the host.
 Only synthetic DB credentials and a read-only DB socket directory cross the boundary.
 This is Linux container isolation, not protection against host-kernel exploits.
 """
-import hashlib
 import json
 import secrets
 import subprocess
@@ -21,7 +20,8 @@ from .inputs import input_files
 from .supervision import valid_run_id
 from .container_http import BoundedClient, docker_environment
 from .processes import DeadlineExceeded, docker_command
-from .results import digest_file, read_regular
+from .runtime_images import runtime_images
+from .results import DATABASE_TMPFS, DATABASE_USER, digest_file, read_regular
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy")
@@ -191,18 +191,32 @@ Evaluate once. Only when a bridge request runs past its deadline is the whole ev
         return result
 
 
+def isolated_database_command(work, name, run_id, image, password):
+    """在私有目錄準備資料庫啟動參數與待核對的掛載。 / Prepare database arguments and mounts in a private directory."""
+    sock = work / "db"
+    sock.mkdir()
+    sock.chmod(0o777)
+    env = work / "postgres.env"
+    env.touch(mode=0o600, exist_ok=False)
+    env.write_text(f"POSTGRES_USER=epsilon\nPOSTGRES_DB=epsilon_fixture\nPOSTGRES_PASSWORD={password}\n"
+                   "POSTGRES_INITDB_ARGS=--auth-local=scram-sha-256\nPGHOST=/run/epsilon-db\n")
+    hba = work / "pg_hba.conf"
+    hba.write_text("local all all scram-sha-256\n")
+    hba.chmod(0o444)
+    tmpfs = {"/var/lib/postgresql/data": f"{DATABASE_TMPFS},size=256m", "/tmp": f"{DATABASE_TMPFS},size=16m"}
+    mounts = [("bind", str(sock), "/var/run/postgresql", True), ("bind", str(hba), "/etc/epsilon-pg_hba.conf", False)]
+    command = [*run_flags(name, run_id, "create"), "--user", DATABASE_USER, "--env-file", str(env),
+               "--mount", f"type=bind,src={sock},dst=/var/run/postgresql",
+               "--mount", f"type=bind,src={hba},dst=/etc/epsilon-pg_hba.conf,readonly",
+               *[a for path, options in tmpfs.items() for a in ("--tmpfs", f"{path}:{options}")], image,
+               "-c", "hba_file=/etc/epsilon-pg_hba.conf", "-c", "listen_addresses="]
+    return command, tmpfs, mounts
+
+
 def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
     if variant not in ("fixed", "vulnerable"):
         raise ValueError("invalid fixture variant")
-    runtime = json.loads((ROOT / ".state/runtime-image.json").read_text())
-    tools = json.loads((ROOT / "security/tools.lock.json").read_text())
-    if runtime.get("base_image") != tools["python_runtime"]["image"]:
-        raise ValueError("trusted runtime base image is stale; rebuild it")
-    for path, key in (("requirements.lock", "lock_sha256"), ("security/runtime/server.py", "server_sha256"),
-                      ("scripts/build_runtime.py", "builder_sha256"),
-                      ("security/runtime/request.py", "request_sha256")):
-        if hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != runtime[key]:
-            raise ValueError("trusted runtime is stale; rebuild it")
+    runtime = runtime_images(ROOT)
     candidate_lock = digest_file(candidate / "requirements.lock")
     if candidate_lock != runtime["lock_sha256"]:
         raise ValueError("candidate lock differs from tested runtime")
@@ -222,8 +236,6 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
         # 只有 Docker daemon（root）需要進入；其他本機使用者不可替換 socket。 / Only the root Docker daemon enters;
         # other local users cannot plant a socket in the world-writable DB directory.
         work.chmod(0o700)
-        (work / "db").mkdir(mode=0o777)
-        (work / "db").chmod(0o777)
         (work / "candidate/fixture_app").mkdir(parents=True)
         for path in paths:
             target = work / "candidate/fixture_app" / path.relative_to(source)
@@ -234,27 +246,16 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
             if path.is_dir():
                 path.chmod(0o755)
         password = secrets.token_hex(24)
-        env_file = work / "postgres.env"
-        env_file.write_text(f"POSTGRES_USER=epsilon\nPOSTGRES_DB=epsilon_fixture\nPOSTGRES_PASSWORD={password}\nPOSTGRES_INITDB_ARGS=--auth-local=scram-sha-256\nPGHOST=/run/epsilon-db\n")
-        env_file.chmod(0o600)
-        hba = work / "pg_hba.conf"
-        hba.write_text("local all all scram-sha-256\n")
-        hba.chmod(0o444)
         dsn = f"postgresql://epsilon:{password}@/epsilon_fixture?host={work / 'db'}"
         cleanup_errors = []
         try:
-            db_image = json.loads((ROOT / "security/tools.lock.json").read_text())["postgres"]["image"]
-            db_tmpfs = {"/var/lib/postgresql/data": "rw,uid=999,gid=999,size=256m", "/tmp": "rw,uid=999,gid=999,size=16m"}
-            docker(*run_flags(names[0], run_id, "create"), "--user", "999:999", "--env-file", str(env_file),
-                   "--mount", f"type=bind,src={work / 'db'},dst=/var/run/postgresql",
-                   "--mount", f"type=bind,src={hba},dst=/etc/epsilon-pg_hba.conf,readonly",
-                   *[a for path, options in db_tmpfs.items() for a in ("--tmpfs", f"{path}:{options}")], db_image,
-                   "-c", "hba_file=/etc/epsilon-pg_hba.conf", "-c", "listen_addresses=")
-            db_isolation = verify_container(json.loads(docker("inspect", names[0]).stdout)[0], user="999:999",
-                                            image_ref=db_image, tmpfs=db_tmpfs,
-                                            mounts=[("bind", str(work / "db"), "/var/run/postgresql", True),
-                                                    ("bind", str(hba), "/etc/epsilon-pg_hba.conf", False)])
-            docker("start", names[0])
+            db_image = runtime["database_image_id"]
+            command, db_tmpfs, mounts = isolated_database_command(work, names[0], run_id, db_image, password)
+            docker(*command)
+            db_container = json.loads(docker("inspect", names[0]).stdout)[0]
+            db_isolation = verify_container(db_container, user=DATABASE_USER,
+                                            image_id=db_image, tmpfs=db_tmpfs, mounts=mounts)
+            docker("start", db_container["Id"])
             for _ in range(80):
                 try:
                     if docker("exec", names[0], "cat", "/proc/1/comm", check=False).stdout.strip() != "postgres":
@@ -286,12 +287,13 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
                    "--mount", f"type=bind,src={settings},dst=/run/fixture.json,readonly", runtime["image_id"])
             # 先核對實際組態再啟動，候選的匯入期程式碼不會在錯誤設定下執行。 / Verify the applied configuration
             # before start, so candidate import-time code never runs under a wrong configuration.
-            app_isolation = verify_container(json.loads(docker("inspect", names[1]).stdout)[0], user="10001:10001",
+            app_container = json.loads(docker("inspect", names[1]).stdout)[0]
+            app_isolation = verify_container(app_container, user="10001:10001",
                                              image_id=runtime["image_id"], tmpfs=app_tmpfs,
                                              mounts=[("bind", str(work / "candidate"), "/candidate", False),
                                                      ("bind", str(work / "db"), "/run/epsilon-db", False),
                                                      ("bind", str(settings), "/run/fixture.json", False)])
-            docker("start", names[1])
+            docker("start", app_container["Id"])
             client = BoundedClient(names[1])
             health_deadline = time.monotonic() + 20
             while time.monotonic() < health_deadline:
@@ -317,6 +319,7 @@ def _run_once(candidate: Path, variant, run_id, limit=None) -> dict:
                              stop=lambda: stop_candidate(lambda: docker("kill", names[1]), dsn, schema))
             evidence = {**app_isolation,
                         "database": db_isolation,
+                        "build_report_sha256": runtime["build_report_sha256"],
                         "oracle": "host oracle; bounded container HTTP bridge + independent database queries",
                         "candidate_lock_sha256": candidate_lock,
                         "runtime_lock_sha256": runtime["lock_sha256"],

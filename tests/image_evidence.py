@@ -3,6 +3,7 @@
 Offline image evidence fixtures; they never touch a daemon or a scanner."""
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 
 from security_harness import image_scan as images
 
@@ -20,12 +21,18 @@ def lockfile(directory, refs=None):
     return path
 
 
-def report(*vulnerabilities):
+def report(pin, *vulnerabilities):
     """組一份掃描器報告；每個弱點是 (id, severity) 配對。 / Build one scanner report; each vulnerability is an
     (id, severity) pair."""
-    return json.dumps({"Results": [{"Target": "image",
-                                     "Vulnerabilities": [{"VulnerabilityID": vid, "Severity": severity}
+    return json.dumps({"SchemaVersion": 2, "ArtifactType": "container_image", "ArtifactName": pin["ref"],
+                       "Metadata": {"RepoDigests": [pin["name"] + "@sha256:" + pin["digest"]]},
+                       "Results": [{"Target": "debian", "Class": "os-pkgs",
+                                     "Vulnerabilities": [{"PkgName": "lib", "InstalledVersion": "1", "VulnerabilityID": vid, "Severity": severity}
                                                          for vid, severity in vulnerabilities]}]}).encode()
+
+
+def database_fixture(now):
+    return {"scanner": "0.77.0", "schema": 2, "updated_at": now.isoformat()}
 
 
 def clean_image_evidence(directory, now=None):
@@ -33,5 +40,6 @@ def clean_image_evidence(directory, now=None):
     scanner only answers empty reports."""
     lock = lockfile(directory)
     pins = images.pinned_images(lock)
-    evidence = images.scan(lock, runner=lambda pin: report(), now=now)
+    now = now or datetime.now(timezone.utc)
+    evidence = images.scan(lock, runner=report, now=now, database=database_fixture(now))
     return pins, evidence

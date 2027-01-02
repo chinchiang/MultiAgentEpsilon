@@ -109,13 +109,13 @@ def resume_worker(root, run_id, digest):
 
 # security worker 另需 docker 設定；不需權杖、供應商金鑰或 libpq 設定。 / The security worker also needs the docker
 # configuration; it needs no token, provider key or libpq setting.
-SECURITY_WORKER_EXTRA = frozenset({"DOCKER_CONFIG"})
+SECURITY_WORKER_EXTRA = frozenset({"DOCKER_CONFIG", "GITHUB_ACTIONS", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"})
 
 
 def security_worker_environment(environ=os.environ):
-    """security worker 的環境：基本環境加上 docker 設定。
+    """security worker 的環境：基本環境加上 Docker 設定及 CI 執行識別。
 
-The security worker's environment: the base environment plus the docker configuration.
+The security worker's environment: the base environment plus Docker settings and CI run identity.
     """
     return child_environment(environ, SECURITY_WORKER_EXTRA)
 

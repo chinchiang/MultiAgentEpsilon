@@ -23,7 +23,7 @@ def records():
         output[0]["image_pins"], output[0]["images"] = clean_image_evidence(directory, now=NOW)
     output[-1]["cases"] = [{"case": c, "passed": True} for c in POLICY["gate_contracts"]["AUTH"]["case_ids"]]
     output[-1]["coverage_count"] = len(output[-1]["cases"])
-    output[-1]["isolation"] = clean_isolation()
+    output[-1]["isolation"] = clean_isolation(output[0]["sca"]["lock_sha256"])
     output[1]['evidence'] = {'coverage': {'status': 'COMPLETE', 'selected_files': 3,
         'selected_bytes': 30, 'scanned_leaves': 3, 'scanned_bytes': 30, 'expanded_bytes': 30,
         'archives': 0, 'history_blobs': 0, 'unsupported_files': 0, 'history_head': 'a' * 40}, 'findings': []}
@@ -239,3 +239,14 @@ def test_evidence_age_boundaries_are_inclusive_for_unfinished_gates():
     assert reasons(rows) == ["AUTH: TIMEOUT"]
     rows[-1]["created_at"] = NOW.isoformat()
     assert reasons(rows) == ["AUTH: TIMEOUT"]
+
+
+@pytest.mark.parametrize("field", ["candidate_lock_sha256", "runtime_lock_sha256", "sca"])
+def test_g1_and_authorization_require_the_same_full_lock(field):
+    rows = records()
+    if field == "sca":
+        rows[0]["sca"]["lock_sha256"] = "e" * 64
+    else:
+        rows[-1]["isolation"][field] = "e" * 64
+    assert judge(rows) == "BLOCK"
+    assert judge(list(reversed(rows))) == "BLOCK"

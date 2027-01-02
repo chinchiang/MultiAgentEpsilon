@@ -61,8 +61,16 @@ def wait_for(predicate, timeout=8):
 def alive(pid):
     try:
         return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
+
+
+def test_exit_between_proc_open_and_read(monkeypatch):
+    def gone(path):
+        raise ProcessLookupError
+
+    monkeypatch.setattr(Path, 'read_text', gone)
+    assert not alive(123)
 
 
 def setup_driver(tmp_path, *, hang=True, timeout=20, pause=None, child_registration=False):

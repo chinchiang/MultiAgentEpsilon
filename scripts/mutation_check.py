@@ -255,32 +255,31 @@ def classify(returncode, xml_path, baseline_count, expected_ids=None, fail_fast=
     return 'ERROR'
 
 
-def run_tests(snapshot, tests, output, timeout, active=None):
+def run_tests(snapshot, tests, xml, timeout, active=None):
     env = {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'HOME': str(snapshot),
            'TMPDIR': str(snapshot.parent), 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'}
     worker = snapshot / 'scripts/mutation_worker.py'
-    xml = output.with_suffix('.xml')
-    with output.open('wb') as log:
-        process = subprocess.Popen([sys.executable, '-I', '-B', str(worker), str(snapshot), str(xml), *tests],
-                                   cwd=snapshot, env=env, stdout=log, stderr=log, start_new_session=True)
-        if active is not None:
-            active.add(process)
+    xml.unlink(missing_ok=True)
+    process = subprocess.Popen([sys.executable, '-I', '-B', str(worker), str(snapshot), str(xml), *tests],
+                               cwd=snapshot, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    if active is not None:
+        active.add(process)
+    try:
+        code = process.wait(timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        if sys.exc_info()[0] is KeyboardInterrupt:
+            raise
+        return 'TIMEOUT', 0
+    finally:
+        # 回收遺留群組，即使直接子程序已退出。 / Reap any remaining group even after the direct child exits.
         try:
-            code = process.wait(timeout=timeout)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
             os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
-            if sys.exc_info()[0] is KeyboardInterrupt:
-                raise
-            return 'TIMEOUT', 0
-        finally:
-            # 回收遺留群組，即使直接子程序已退出。 / Reap any remaining group even after the direct child exits.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            if active is not None:
-                active.discard(process)
+        except ProcessLookupError:
+            pass
+        if active is not None:
+            active.discard(process)
     try:
         count = len(list(ET.parse(xml).getroot().iter('testcase')))
     except (OSError, ET.ParseError):
@@ -325,14 +324,13 @@ class Workers:
                     if time.monotonic() >= deadline:
                         raise TimeoutError('campaign deadline')
                     path.write_text(mutants[index][1])
-                    log = snapshot / 'mutant.log'
-                    log.with_suffix('.xml').unlink(missing_ok=True)
+                    xml = snapshot / 'mutant.xml'
                     # 突變以失敗即停執行；基準與對照仍完整執行。 / Mutants run fail-fast; baselines and the control
                     # still run in full.
-                    code, _ = run_tests(snapshot, ('-x', *tests), log, min(30, deadline - time.monotonic()),
+                    code, _ = run_tests(snapshot, ('-x', *tests), xml, min(30, deadline - time.monotonic()),
                                         self.active)
                     statuses[index] = ('TIMEOUT' if code == 'TIMEOUT'
-                                       else classify(code, log.with_suffix('.xml'), count, baseline_ids,
+                                       else classify(code, xml, count, baseline_ids,
                                                      fail_fast=True))
             except BaseException as error:
                 failures.append(error)
@@ -383,7 +381,7 @@ def run(root, output):
                     dest = snapshot / path.relative_to(root)
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(path.read_bytes())
-        for name in ('requirements.lock', 'requirements-test.lock', 'pyproject.toml'):
+        for name in ('requirements.lock', 'requirements-build.lock', 'requirements-test.lock', 'pyproject.toml'):
             (snapshot / name).write_bytes((root / name).read_bytes())
         manifest = {p.relative_to(snapshot).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                     for p in snapshot.rglob('*') if p.is_file()}
@@ -408,17 +406,18 @@ def run(root, output):
             total += len(mutants)
             if not mutants or total > MAX_MUTANTS:
                 raise ValueError('empty or oversized mutation inventory')
-            code, count = run_tests(snapshot, tests, snapshot / 'baseline.log', 30)
-            if code != 0 or classify(code, snapshot / 'baseline.xml', count) != 'SURVIVED':
+            baseline = snapshot / 'baseline.xml'
+            code, count = run_tests(snapshot, tests, baseline, 30)
+            if code != 0 or classify(code, baseline, count) != 'SURVIVED':
                 report['baselines'].append({'target': name, 'tests': count, 'passed': False, 'returncode': code})
-                report['baseline_diagnostic'] = (snapshot / 'baseline.log').read_text()[-4000:]
                 write_json(output, report)
                 raise ValueError('baseline failed')
-            baseline_ids = {(c.get('classname'), c.get('name')) for c in ET.parse(snapshot / 'baseline.xml').getroot().iter('testcase')}
+            baseline_ids = {(c.get('classname'), c.get('name')) for c in ET.parse(baseline).getroot().iter('testcase')}
             # 排除 AST 重新格式化本身導致失敗的假攔截。 / Rule out kills caused only by AST normalization.
             path.write_text(ast.unparse(ast.parse(original)) + '\n')
-            normalized_code, _ = run_tests(snapshot, tests, snapshot / 'normalized.log', 30)
-            if classify(normalized_code, snapshot / 'normalized.xml', count, baseline_ids) != 'SURVIVED':
+            normalized = snapshot / 'normalized.xml'
+            normalized_code, _ = run_tests(snapshot, tests, normalized, 30)
+            if classify(normalized_code, normalized, count, baseline_ids) != 'SURVIVED':
                 raise ValueError('normalized baseline failed')
             path.write_text(original)
             report['baselines'].append({'target': name, 'tests': count, 'selection': list(tests),

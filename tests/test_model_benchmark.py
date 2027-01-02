@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,7 @@ def test_sql_reference_has_executable_counterexample(case_id):
     case = bench.load_cases()[case_id]
     namespace = {}
     exec(case['source'], namespace)  # 只使用已納入版本管理的可信合成原始碼。 / Only checked-in trusted synthetic fixture source.
-    with sqlite3.connect(':memory:') as conn:
+    with closing(sqlite3.connect(':memory:')) as conn, conn:
         conn.execute('CREATE TABLE items(id INTEGER, name TEXT)')
         conn.executemany('INSERT INTO items VALUES (?,?)', [(1, 'one'), (2, 'two')])
         assert namespace['lookup'](conn, 'one') == [(1,)]

@@ -1,0 +1,26 @@
+{
+  "asyncio/base_events.py": {
+    "before": "dc6a86b700a180508099f09462a572d3a8d6d68d908a6386d7684d0850e856cb",
+    "bytes": 82384,
+    "commit": "1fa498fa7875639083e94ca7cb6975b298c0f994",
+    "cve": "CVE-2026-159501",
+    "patched": "49966de66d64c8f653b84cc1087dc2b4513e5aa1ef9e993258153dd7e66a9d3e",
+    "sha256": "f7dfad573fa6e483b1c2b9793a13f4e31f4dbde9756937fbca3a77b2e87770d0"
+  },
+  "http/client.py": {
+    "before": "922e97c46c5aa11c8e740b04fa6067a70387e990515f2eede82f9ba4463b8efd",
+    "bytes": 60743,
+    "commit": "03cc8bb1ea4d62d069124cebba437e2c7145021c",
+    "cve": "CVE-2026-147483",
+    "patched": "3b84db73b3554288c19dde9d73df2fb92803e68af6b4357e99c70ed4097aa44a",
+    "sha256": "3b84db73b3554288c19dde9d73df2fb92803e68af6b4357e99c70ed4097aa44a"
+  },
+  "ssl.py": {
+    "before": "dc44dc9a0b041790b2527e3613bc97e7f268ac369cef2e69ad563e7bda5ecf2a",
+    "bytes": 53413,
+    "commit": "e71fc0b3e4b3c65630396a0dab7ca347ccb6ef62",
+    "cve": "CVE-2026-19552",
+    "patched": "2b3ca918832caf77076ba0b16c3954515f43166cf55ef13530d0a294d3ec8826",
+    "sha256": "2b3ca918832caf77076ba0b16c3954515f43166cf55ef13530d0a294d3ec8826"
+  }
+}

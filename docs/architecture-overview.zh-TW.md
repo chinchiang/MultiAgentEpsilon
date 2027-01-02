@@ -8,6 +8,8 @@
 
 圖中的實線表示已實作的執行或資料關係；虛線表示暫停、復原或尚待部署的路徑，依節點標示判讀。圖表使用 Mermaid 原始檔，另提供可直接開啟與分享的 SVG。
 
+追蹤[安全驗收與待辦](security-recovery.zh-TW.md)。
+
 ## 系統架構總覽
 
 ![系統架構總覽](diagrams/architecture-overview.svg)
@@ -35,6 +37,8 @@
 3. G1／G2 完成且零 findings 才執行 AUTH。隔離 runtime 核對映像、可信啟動器與候選 lock，僅將受限的 `fixture_app/*.py` 來源送入 app 容器。
 4. 可信 oracle 在容器外透過 Docker exec 啟動容器內 HTTP bridge，並獨立查詢 PostgreSQL，先核對兩個容器實際套用的隔離設定，再啟動容器並核對 62 個授權案例（含契約外探測）的完整回應、資料庫副作用與延遲變動；最終比對前先終止候選容器。真實候選以正式呼叫方式啟動（不帶 `variant`），只有內建缺陷自我測試才注入 `variant`，候選無法把漏洞藏在 `variant` 分支後面。
 5. worker 的結果先保持 `AWAITING_CLEANUP`；supervisor 不跟隨符號連結、限大小讀回報告，並依計畫的政策自行重算判定，重算不是 ALLOW 就不發布 worker 的 ALLOW；supervisor 確認所屬程序群組、容器及暫存目錄已清理，才發布最終結果。收尾全程持有清理鎖、訊號處理器仍有效：先寫判定為 BLOCK 的檢查點並更新最新指標，再刪除執行清冊；任何一步失敗都保留清冊，交給 janitor 回收。設定錯誤、計畫不符、缺 gate、過期證據、摘要不一致或清理失敗均 BLOCK；supervisor 收尾時也核對報告中的計畫欄位，不採用 worker 改過的值。
+
+[容器內 HTTP 橋接](../security/runtime/request.py) 只用 `HTTPConnection` 傳送請求。每次請求各用一條 Unix 通訊端連線，只接受單一 HTTP/1.1 最終回應。狀態行與標頭合計最多 16 KiB、32 個標頭，本文最多 64 KiB。204 禁止本文和長度標頭，其餘回應須有唯一且符合實際本文長度的十進位 `Content-Length`。橋接拒絕重複標頭、傳輸編碼、內容編碼、尾端標頭與額外位元組，並確認連線結束。[主機傳輸層](../security_harness/container_http.py) 在建立 HTTPX 回應前再次核對容器回傳的長度和編碼，完整標頭契約由 oracle 判定。此限制僅適用合成應用，無法取代直譯器安全更新。
 
 app 與隔離 DB 都使用 `--network=none`，透過共享的 PostgreSQL Unix socket 通訊。app 為非 root、唯讀根目錄，無 Linux capabilities，具 CPU／記憶體／PID／tmpfs 限額，只取得合成最低權限 DB 帳號。容器外 oracle 使用自己的可信 seed 與連線；候選不能修改評分器、政策或最終報告。
 
@@ -95,6 +99,7 @@ PR 使用 `.github/workflows/security.yml` 的 `pull_request_target`：evaluator
 MultiAgentEpsilon/
 ├── .github/
 │   ├── workflows/
+│   │   ├── python314.yml
 │   │   ├── ruleset-monitor.yml
 │   │   └── security.yml
 │   └── CODEOWNERS
@@ -139,12 +144,61 @@ MultiAgentEpsilon/
 │   ├── repeated-review.zh-TW.md
 │   ├── security-boundaries-20261008.zh-TW.md
 │   ├── security-expansion-20261008.zh-TW.md
+│   ├── security-recovery.zh-TW.md
 │   ├── structured-output.zh-TW.md
 │   ├── trusted-check-publisher.zh-TW.md
 │   └── trusted-execution.zh-TW.md
 ├── fixture_app/
 │   ├── __init__.py
 │   └── app.py
+├── prototypes/
+│   ├── postgres17/
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   ├── entrypoint.sh
+│   │   ├── inputs.json
+│   │   ├── install.sh
+│   │   ├── prototype.py
+│   │   └── test_prototype.py
+│   ├── python312/
+│   │   ├── Dockerfile
+│   │   ├── README.md
+│   │   ├── advisories.json
+│   │   ├── compile.sh
+│   │   ├── fetch.py
+│   │   ├── inputs.json
+│   │   ├── install.sh
+│   │   ├── prototype.py
+│   │   └── test_python312.py
+│   └── python314/
+│       ├── Dockerfile
+│       ├── README.md
+│       ├── backport_check.py
+│       ├── compat.patch
+│       ├── compat.py
+│       ├── compile_core.py
+│       ├── core-inputs.json
+│       ├── core_build.py
+│       ├── elf_inventory.py
+│       ├── image_build.py
+│       ├── inputs.json
+│       ├── minimal.py
+│       ├── native.py
+│       ├── reports.py
+│       ├── run.sh
+│       ├── source-baseline.json
+│       ├── stdlib-fixes.json
+│       ├── stdlib_behavior.py
+│       ├── stdlib_fixes.py
+│       ├── system_libpq.py
+│       ├── test_compat.py
+│       ├── test_core_build.py
+│       ├── test_elf_inventory.py
+│       ├── test_minimal.py
+│       ├── test_native.py
+│       ├── test_reports.py
+│       ├── test_stdlib_fixes.py
+│       └── test_system_libpq.py
 ├── scripts/
 │   ├── __init__.py
 │   ├── audit_merge_protection.py
@@ -173,6 +227,7 @@ MultiAgentEpsilon/
 │   ├── publish_trusted_check.py
 │   ├── review_adjudicate.py
 │   ├── run_security.py
+│   ├── scan_runtime.py
 │   ├── security_worker.py
 │   ├── serve_fixture.py
 │   ├── smoke_http.py
@@ -228,6 +283,7 @@ MultiAgentEpsilon/
 │   ├── processes.py
 │   ├── regression_inventory.py
 │   ├── results.py
+│   ├── runtime_images.py
 │   ├── scan_content.py
 │   ├── scope.py
 │   ├── secrets.py
@@ -285,6 +341,7 @@ MultiAgentEpsilon/
 │   ├── test_ruleset_monitor_workflow.py
 │   ├── test_ruleset_template.py
 │   ├── test_run_evidence.py
+│   ├── test_runtime_scan.py
 │   ├── test_scan_content.py
 │   ├── test_scan_coverage.py
 │   ├── test_scanner_download.py
@@ -309,6 +366,7 @@ MultiAgentEpsilon/
 ├── README.md
 ├── SECURITY.md
 ├── pyproject.toml
+├── requirements-build.lock
 ├── requirements-test.lock
 ├── requirements.in
 ├── requirements.lock
@@ -325,7 +383,8 @@ MultiAgentEpsilon/
 ├── .venv/                     Python 3.12 虛擬環境
 ├── .tools/                    固定工具及 AWS CLI
 ├── .state/                    本機 runtime／DB 設定與執行狀態
-│   ├── wheels/                已核對雜湊的套件 wheels
+│   ├── runtime-wheels/        已核對雜湊的容器套件
+│   ├── wheels/                已核對雜湊的主機套件
 │   ├── hypothesis/            Hypothesis 性質測試的範例資料庫
 │   └── runs/<run-id>/          擁有者與程序群組回收清冊
 ├── artifacts/                 各次執行證據與索引
@@ -355,7 +414,7 @@ mmdc --configFile docs/diagrams/mermaid-config.json \
 
 ## 範圍與後續
 
-目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系、映像層級內容盤點與 KEV／EPSS，以及較大模型樣本。映像 digest pin 清冊、CycloneDX SBOM 與 Trivy 掃描器報告契約已納入 G1（Trivy 0.77.0 pin 已完成）；真機驗收仍待有 Docker 的機器執行。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
+目前是有限的合成試點：尚未完成任意產品的 ASVS 適用性、G3、完整 G5／G6、其他生態系、映像層級內容盤點與 KEV／EPSS，以及較大模型樣本。映像 digest pin 清冊、CycloneDX SBOM 與 Trivy 掃描器報告契約已納入 G1（Trivy 0.77.0 pin 已完成）；本機 Docker 已完成掃描，仍有弱點阻擋。建置另核對最終映像內的 Python 清冊。專用 App 的簽章驗證程式已實作，但正式服務與必要來源綁定仍缺外部資源。這些狀態詳見[覆蓋對照](asvs-coverage.zh-TW.md)、[模型輸出驗收](structured-output.zh-TW.md)與[發布器部署文件](trusted-check-publisher.zh-TW.md)。
 
 main 已包含評估、簽章與獨立突變測試共同成功的最終必要關卡；儲存庫已恢復公開並完成正式簽章驗收。先前私人儲存庫的簽章平台限制及修正歷史見[擴充紀錄](security-expansion-20261008.zh-TW.md)。
 
@@ -366,6 +425,8 @@ main 已包含評估、簽章與獨立突變測試共同成功的最終必要關
 The current baseline (the main commit, its post-merge CI run, test and mutant counts) and the chain of earlier baselines are recorded only in [milestone status](milestone-status.zh-TW.md#en) and are not repeated here.
 
 Solid arrows represent implemented execution/data paths; dashed arrows indicate paused, recovery, or undeployed paths as labeled. Editable Mermaid and standalone SVG are bilingual.
+
+Track [security acceptance and open work](security-recovery.zh-TW.md#en).
 
 ## System architecture
 
@@ -390,6 +451,8 @@ run_security.py and model_review.py are independent. Deterministic evaluation ne
 [Mermaid](diagrams/security-flow.mmd) · [SVG](diagrams/security-flow.svg)
 
 The entry point creates run ID/initial evidence and the plan (candidate path, variant, limits, RoE and policy digests, evaluator digest). Supervisor registers owner/groups durably before handshake releases the worker, and passes the plan digest on the command line. The worker checks the report's plan against that digest, then the evaluator digest, and reads the RoE and policy once each, accepting them only if their digests match the plan. Trusted RoE/policy/tools define input inventory and digests. G1 verifies lock provenance/builds declared-lock SBOM/queries each OSV version, and checks the tools.lock image pins/builds image SBOM/validates each image against its scanner report; a missing scanner or an incomplete report blocks G1. G2 runs real Gitleaks over worktree, candidate HEAD-reachable content, commit/tag metadata, and bounded archives. Only complete clean G1/G2 permit AUTH. Runtime verifies image/launcher/lock before copying limited fixture_app Python into isolation.
+
+The [in-container HTTP bridge](../security/runtime/request.py) uses `HTTPConnection` only to send requests. Each Unix socket connection carries one final HTTP/1.1 response. The status line and up to 32 headers share a 16 KiB budget. The body limit is 64 KiB. A 204 must omit both length and body. Other responses require a single canonical decimal `Content-Length` matching the body. The bridge rejects duplicate headers, transfer or content encoding, trailers and extra bytes, and requires EOF. The [host transport](../security_harness/container_http.py) independently checks length and encoding before constructing an HTTPX response. The oracle enforces the full header contract. This fixture-specific restriction still requires interpreter security updates.
 
 Host oracle drives an in-container Docker-exec HTTP bridge and independently checks PostgreSQL for all 62 complete response/state contracts. A real candidate starts exactly as in production, without `variant`; only the seeded-defect self-test injects one, so a candidate cannot hide a defect behind it. Worker stays AWAITING_CLEANUP until the supervisor verifies owned groups/containers/temp directories gone. The supervisor reads the report back without following symlinks and within a size limit, and recomputes the decision under the planned policy; a worker ALLOW it cannot reproduce is not published. Finalization holds the cleanup lock with the signal handlers still installed: it first writes a BLOCK checkpoint and moves the latest pointer, then removes the run inventory; if any step fails the inventory stays for the janitor. Configuration errors, plan mismatches, missing gates, stale/mismatched evidence, and cleanup failures block. At finish the supervisor checks the report's plan fields again and never adopts values the worker changed.
 
@@ -423,7 +486,7 @@ The shared [GitHub trust module](../security_harness/github_trust.py) collects c
 
 Directory purposes: .github CI/review ownership; deploy production templates; docs architecture/coverage/acceptance; fixture_app synthetic target; scripts operational entries; security protected policy/tools/cases; security_harness trusted core (llm model path); tests contracts/mutations/isolation/recovery. __init__.py marks packages. The tracked tree excludes generated files, caches, Git internals, and private attachments.
 
-Generated local paths (not tracked): .venv Python 3.12 environment; .tools pinned tools/AWS CLI; .state runtime/DB settings, verified wheels and runs/<run-id> ownership inventory; artifacts/<run-id>/report.json schema 3 security/schema 3 model evidence (older model reports are schema 2), with inputs/ holding a model report's archived catalog, reference and model RoE; optional adjudications/<note-id>.json; explicit pytest.xml; latest.txt security index; .pytest_cache; scratch/ for architecture reports and handoff files (see AGENTS.md). Paths are created as needed, not claims of running services. /tmp/epsilon-run-<uid>-<run-id> must be reclaimed. CI trusted/ and candidate/ are separate runner checkouts; ZIP contains trusted/artifacts/ and audit/.
+Generated local paths (not tracked): .venv Python 3.12 environment; .tools pinned tools/AWS CLI; .state runtime/DB settings, verified host and runtime wheels and runs/<run-id> ownership inventory; artifacts/<run-id>/report.json schema 3 security/schema 3 model evidence (older model reports are schema 2), with inputs/ holding a model report's archived catalog, reference and model RoE; optional adjudications/<note-id>.json; explicit pytest.xml; latest.txt security index; .pytest_cache; scratch/ for architecture reports and handoff files (see AGENTS.md). Paths are created as needed, not claims of running services. /tmp/epsilon-run-<uid>-<run-id> must be reclaimed. CI trusted/ and candidate/ are separate runner checkouts; ZIP contains trusted/artifacts/ and audit/.
 
 After editing any diagrams/*.mmd, regenerate matching SVG with Mermaid CLI 11.12.0 and mermaid-config.json, using an available browser. Rendering dependencies stay outside application Python locks:
 
@@ -435,4 +498,4 @@ Repeat for the other three diagrams. Regenerate the tracked tree after file addi
 
 ## Scope and remaining work
 
-This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems, image layer-content inventory or KEV/EPSS, or large model sampling. Declared image digest-pin inventory, CycloneDX SBOM and the Trivy scanner-report contract are in G1 (Trivy 0.77.0 pinned); live acceptance still needs a docker-capable machine. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).
+This is a bounded synthetic pilot, not complete product ASVS applicability/G3/full G5-G6/other ecosystems, image layer-content inventory or KEV/EPSS, or large model sampling. Declared image digest-pin inventory, CycloneDX SBOM and the Trivy scanner-report contract are in G1 (Trivy 0.77.0 pinned); local Docker scans completed with blocking findings. The build also checks the final Python inventory. Signature verification exists but dedicated deployment/source binding needs external resources. See [ASVS](asvs-coverage.zh-TW.md#en), [model acceptance](structured-output.zh-TW.md#en), and [deployment](trusted-check-publisher.zh-TW.md#en). Main already requires evaluation plus signing success; public visibility and formal signature acceptance were restored. Earlier private-platform restrictions are [historical](security-expansion-20261008.zh-TW.md#en).

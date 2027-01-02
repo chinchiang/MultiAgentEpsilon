@@ -32,8 +32,8 @@ concurrency:
   # 手動評估以 run 分組：同一個 evaluator commit 上評估不同候選時，排隊中的那一次不會被下一次擠掉。 / A manual
   # evaluation groups by run: evaluating several candidates on one evaluator commit no longer displaces the queued run.
   group: trusted-security-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.sha }}
-  # 只有新推送取消 PR 進行中的評估；改標題或描述（edited）不取消，否則每次編輯都重跑 20 分鐘。 / Only a new push
-  # cancels a PR's in-progress evaluation; an edit of the title or body does not, or every edit restarts a 20-minute run.
+  # 只有新推送取消 PR 進行中的評估；改標題或描述（edited）不取消，否則每次編輯都重跑整輪。 / Only a new push
+  # cancels a PR's in-progress evaluation; an edit of the title or body does not, or every edit restarts the entire run.
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' && github.event.action != 'edited' }}
 
 jobs:
@@ -42,7 +42,9 @@ jobs:
     # 因此不可使用正式必要檢查名稱。 / itself), so it must never report under the required check name.
     name: ${{ github.event_name == 'workflow_dispatch' && 'manual-security-evaluation' || 'trusted-security-evaluation' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 兩輪安全評估，每輪上限 10 分鐘，另留 7 分鐘觀察成品、25 分鐘建置、測試與清理。
+    # Two security runs at ten minutes each, plus seven for built image scans and 25 minutes for build, tests and cleanup.
+    timeout-minutes: 52
     outputs:
       evidence-digest: ${{ steps.evidence.outputs.artifact-digest }}
     steps:
@@ -105,6 +107,14 @@ jobs:
       - name: Build offline runtime from trusted wheels
         working-directory: trusted
         run: python -I scripts/build_runtime.py
+      - name: Verify built image inventories
+        working-directory: trusted
+        run: python -I scripts/build_runtime.py --verify-inventory
+      - name: Observe built image vulnerabilities / 觀察成品映像弱點
+        working-directory: trusted
+        timeout-minutes: 7
+        continue-on-error: true
+        run: python -I scripts/scan_runtime.py
       - name: Start evaluator regression database
         working-directory: trusted
         run: python -I scripts/dev_db.py start

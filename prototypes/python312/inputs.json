@@ -1,0 +1,519 @@
+{
+  "APKINDEX.tar.gz": {
+    "bytes": 539215,
+    "sha256": "6a397b9061f1fde3bd7c37234761dbfdc1742f0e2fa96d63fd3f30618d2d422b"
+  },
+  "Python-3.12.16.tar.xz": {
+    "bytes": 20839652,
+    "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c"
+  },
+  "Python-3.12.16.tar.xz.sigstore": {
+    "bytes": 7436,
+    "sha256": "2534bf045332e5018e7ba6dc5504295f896db5550c4d0bc252b7cc954025bbaf"
+  },
+  "compiler": [
+    "alpine-baselayout",
+    "alpine-baselayout-data",
+    "alpine-keys",
+    "alpine-release",
+    "binutils",
+    "busybox",
+    "busybox-binsh",
+    "bzip2-dev",
+    "ca-certificates-bundle",
+    "expat",
+    "expat-dev",
+    "gcc",
+    "gdbm",
+    "gdbm-dev",
+    "gdbm-tools",
+    "gmp",
+    "isl26",
+    "jansson",
+    "libatomic",
+    "libblkid",
+    "libbz2",
+    "libcrypto3",
+    "libeconf",
+    "libexpat",
+    "libfdisk",
+    "libffi",
+    "libffi-dev",
+    "libformw",
+    "libgcc",
+    "libgcc-static",
+    "libgomp",
+    "libhistory",
+    "liblastlog2",
+    "libmenuw",
+    "libmount",
+    "libncurses++",
+    "libncursesw",
+    "libpanelw",
+    "libsmartcols",
+    "libssl3",
+    "libstdc++",
+    "libuuid",
+    "linux-headers",
+    "linux-pam",
+    "make",
+    "mpc1",
+    "mpfr4",
+    "musl",
+    "musl-dev",
+    "ncurses-dev",
+    "ncurses-terminfo-base",
+    "openssl-dev",
+    "pkgconf",
+    "readline",
+    "readline-dev",
+    "skalibs-libs",
+    "sqlite",
+    "sqlite-dev",
+    "sqlite-libs",
+    "ssl_client",
+    "util-linux-dev",
+    "utmps-libs",
+    "xz",
+    "xz-dev",
+    "xz-libs",
+    "zlib",
+    "zlib-dev",
+    "zstd-libs"
+  ],
+  "packages": {
+    "alpine-baselayout": {
+      "arch": "x86_64",
+      "bytes": 8291,
+      "sha256": "63b5c249fa89dbcbe29a0aa1f01d963678b7002de4c00906b1c18f2c48eb30ab",
+      "version": "3.8.0-r0"
+    },
+    "alpine-baselayout-data": {
+      "arch": "x86_64",
+      "bytes": 10799,
+      "sha256": "3dbb28771844818821ac22a1fc99ebd5fcb99ce2ebc39a5e931773ecde8061c8",
+      "version": "3.8.0-r0"
+    },
+    "alpine-keys": {
+      "arch": "x86_64",
+      "bytes": 12200,
+      "sha256": "7da53029da16114e6879e074b59ef3f5a8aab42c01865b91c35f3715d3fd6afb",
+      "version": "2.6-r0"
+    },
+    "alpine-release": {
+      "arch": "x86_64",
+      "bytes": 2090,
+      "sha256": "85ecb85cb10062c771184dbc3065f1c859df97ccf1de851188ca50d5ca618bfa",
+      "version": "3.25.1-r0"
+    },
+    "binutils": {
+      "arch": "x86_64",
+      "bytes": 3229434,
+      "sha256": "b654eb77cca70812ea7c4fe1797f6b3bbf1dbfa94f5496144afa1cd373b15f13",
+      "version": "2.45.1-r1"
+    },
+    "busybox": {
+      "arch": "x86_64",
+      "bytes": 510490,
+      "sha256": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+      "version": "1.38.0-r13"
+    },
+    "busybox-binsh": {
+      "arch": "x86_64",
+      "bytes": 1569,
+      "sha256": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+      "version": "1.38.0-r13"
+    },
+    "bzip2-dev": {
+      "arch": "x86_64",
+      "bytes": 3615,
+      "sha256": "1e785f72a6159b874a51af2f68d8b65bf09002b4bb809abe9aba52025bc2183a",
+      "version": "1.0.8-r6"
+    },
+    "ca-certificates-bundle": {
+      "arch": "x86_64",
+      "bytes": 107122,
+      "sha256": "71e9b0df65600594dd5d68b623990ac5fee3612d586baefbe77bdd71e9f91248",
+      "version": "20261020-r0"
+    },
+    "expat": {
+      "arch": "x86_64",
+      "bytes": 13309,
+      "sha256": "8045490040d769bc1e89debd7524d3051ad10c7320a5d9d2d58a5bdbe666214d",
+      "version": "2.11.0-r0"
+    },
+    "expat-dev": {
+      "arch": "x86_64",
+      "bytes": 22158,
+      "sha256": "29c16ba25f942362621dfe11919c2d3e71d2c0ed2929aa216c2d62ad2181094d",
+      "version": "2.11.0-r0"
+    },
+    "gcc": {
+      "arch": "x86_64",
+      "bytes": 60498722,
+      "sha256": "5ddc7e643557f363e2b033108e81ba93b32ec82fc2887cae7394e456723a5f84",
+      "version": "15.2.0-r9"
+    },
+    "gdbm": {
+      "arch": "x86_64",
+      "bytes": 31903,
+      "sha256": "de5d5cfcfd3cc5039e7e4f546cd681f8e00c47e8d824559634c44f279c5d31b4",
+      "version": "1.26-r0"
+    },
+    "gdbm-dev": {
+      "arch": "x86_64",
+      "bytes": 44615,
+      "sha256": "f8badb063e57a861451ac9492c06ca5e95abf47d2ac50706930aaa7773d3a7d7",
+      "version": "1.26-r0"
+    },
+    "gdbm-tools": {
+      "arch": "x86_64",
+      "bytes": 69126,
+      "sha256": "9f3fbf5f7bdebdf4b2917865c82d4610daf56fe0ecc81846a1b871b63fda3ac3",
+      "version": "1.26-r0"
+    },
+    "gmp": {
+      "arch": "x86_64",
+      "bytes": 220072,
+      "sha256": "2f453d0d7f508170a311cd49bf23024eb36079c2626919fd0d251918d64cde98",
+      "version": "6.3.0-r4"
+    },
+    "isl26": {
+      "arch": "x86_64",
+      "bytes": 915986,
+      "sha256": "782cbf6fb40a40b3a7bdc6d72ed3f9217d61f72aec4caedf8646331b0f0535d2",
+      "version": "0.26-r2"
+    },
+    "jansson": {
+      "arch": "x86_64",
+      "bytes": 49277,
+      "sha256": "510b7e602c913e4a1a1957b764b1191003d49132cad82adf4e3980dd277d9376",
+      "version": "2.15.1-r0"
+    },
+    "libatomic": {
+      "arch": "x86_64",
+      "bytes": 10236,
+      "sha256": "c6fb201728605a2a3b3a336801d317b6d319bc1c7c322b2341fb25ed90423746",
+      "version": "15.2.0-r9"
+    },
+    "libblkid": {
+      "arch": "x86_64",
+      "bytes": 98450,
+      "sha256": "8d8dba04a09fb82112933432d3e254b6a11a4f12022da3845eb4a50772a7e03a",
+      "version": "2.42.4-r3"
+    },
+    "libbz2": {
+      "arch": "x86_64",
+      "bytes": 35469,
+      "sha256": "054648db79954c365dd7013697e0c33b065dece1d1cf70119e58f8ec5a11d840",
+      "version": "1.0.8-r6"
+    },
+    "libcrypto3": {
+      "arch": "x86_64",
+      "bytes": 1981258,
+      "sha256": "9c3030ec11ed1e93de79ed2075e2621d3f40595581df91fe75935d70b68a7b1a",
+      "version": "3.5.10-r0"
+    },
+    "libeconf": {
+      "arch": "x86_64",
+      "bytes": 26407,
+      "sha256": "fc55659af035ee48370ec45d60e14d4c5d4aa332fd9836663216e96663fce587",
+      "version": "0.8.8-r0"
+    },
+    "libexpat": {
+      "arch": "x86_64",
+      "bytes": 65231,
+      "sha256": "1d397c489b4790fd35ff5d697882d5dfb3b91dc8d28b214812db36f7505760f6",
+      "version": "2.11.0-r0"
+    },
+    "libfdisk": {
+      "arch": "x86_64",
+      "bytes": 125581,
+      "sha256": "7255533d062bc91cf24dab24557a46d976e1a9a1cf084ee44c2da2461e94dd3c",
+      "version": "2.42.4-r3"
+    },
+    "libffi": {
+      "arch": "x86_64",
+      "bytes": 22828,
+      "sha256": "85f6ea7727424c3f9102b5f5809c8b191e211471ff60c765877427c44f38ec36",
+      "version": "3.8.3-r0"
+    },
+    "libffi-dev": {
+      "arch": "x86_64",
+      "bytes": 112978,
+      "sha256": "659d056096f39a72cdf857be6cd846c820cfee57a105cadcfd47554c6144d278",
+      "version": "3.8.3-r0"
+    },
+    "libformw": {
+      "arch": "x86_64",
+      "bytes": 27467,
+      "sha256": "ff91c2cbc2e699631e7cfba52e6330fbbb5d9b8a000fc072653e58aaf1f7340b",
+      "version": "6.6_p20261114-r0"
+    },
+    "libgcc": {
+      "arch": "x86_64",
+      "bytes": 80348,
+      "sha256": "fa47fc50c5b1e8d99a4419203b64042d8c022e2d51d53c3770e3931a0ee68c16",
+      "version": "15.2.0-r9"
+    },
+    "libgcc-static": {
+      "arch": "x86_64",
+      "bytes": 2251036,
+      "sha256": "a1afacfc4b1c678f14a1597aa5dc9a68a934ccbcacfb2ec7789a5dffd8f29eae",
+      "version": "15.2.0-r9"
+    },
+    "libgomp": {
+      "arch": "x86_64",
+      "bytes": 153725,
+      "sha256": "4a97a9ebf8d0f54cbfd7cd135367f4bd45f10350b52a8df0239864565177cab1",
+      "version": "15.2.0-r9"
+    },
+    "libhistory": {
+      "arch": "x86_64",
+      "bytes": 20151,
+      "sha256": "aa2c9279a9361381afc1144dd4cc527a1ff882baa092c7d282fa2edf61822f94",
+      "version": "8.3.3-r1"
+    },
+    "liblastlog2": {
+      "arch": "x86_64",
+      "bytes": 10001,
+      "sha256": "53ffbafcb1982923bd02654d3653b70235dda9dca9e7cca65d52cb917adb7560",
+      "version": "2.42.4-r3"
+    },
+    "libmenuw": {
+      "arch": "x86_64",
+      "bytes": 13855,
+      "sha256": "0aa5a7375daa500f00d8bf27c2cd33c13cba6183a7e2dedecd3c70ae480a24df",
+      "version": "6.6_p20261114-r0"
+    },
+    "libmount": {
+      "arch": "x86_64",
+      "bytes": 136070,
+      "sha256": "a00a33f48275be8fc56011524c9ea0451be7de8d146d908a1d94dd7068ca2d23",
+      "version": "2.42.4-r3"
+    },
+    "libncurses++": {
+      "arch": "x86_64",
+      "bytes": 24363,
+      "sha256": "8949b1504253886d84c53b2f450bbe68c0d7b4d1838ec5e2c5350390071a63a0",
+      "version": "6.6_p20261114-r0"
+    },
+    "libncursesw": {
+      "arch": "x86_64",
+      "bytes": 161284,
+      "sha256": "8b587a65d09ecbd5d83ad02bec88eaacf7c7420539bf4a8597b42c541216dceb",
+      "version": "6.6_p20261114-r0"
+    },
+    "libpanelw": {
+      "arch": "x86_64",
+      "bytes": 5559,
+      "sha256": "da2afccec5890bf43a38973209ce60bc029d9aabdf06c91b651e7eb87652c7b0",
+      "version": "6.6_p20261114-r0"
+    },
+    "libsmartcols": {
+      "arch": "x86_64",
+      "bytes": 56255,
+      "sha256": "e5a7c506437741b3040c0bd136b0f8d72fcdc329f70cf982ca20aef9a9f4c5c5",
+      "version": "2.42.4-r3"
+    },
+    "libssl3": {
+      "arch": "x86_64",
+      "bytes": 383412,
+      "sha256": "6a470f7a398d115425f2e0393408f5e13e6eba2eebb11091f488e51c91e5d5da",
+      "version": "3.5.10-r0"
+    },
+    "libstdc++": {
+      "arch": "x86_64",
+      "bytes": 961412,
+      "sha256": "f4929ec367086be137ccf13149faae1675e3a6d5affaa9ed3bb21d8202c3f37f",
+      "version": "15.2.0-r9"
+    },
+    "libuuid": {
+      "arch": "x86_64",
+      "bytes": 14268,
+      "sha256": "d1a8276a8f57514f5a35dc8fca7b6ecea109ce5f6e228ebd6278eca5aa8ec561",
+      "version": "2.42.4-r3"
+    },
+    "linux-headers": {
+      "arch": "x86_64",
+      "bytes": 2017036,
+      "sha256": "45e0d4df3e4002122c953d0af6e208f1e8369fc6c88c67138400b87f871fd54b",
+      "version": "7.2.1-r0"
+    },
+    "linux-pam": {
+      "arch": "x86_64",
+      "bytes": 205466,
+      "sha256": "b2cae213679e24f7488b8b06ba883ed63d52ac116a56fac26e98eaaeac0f4d7e",
+      "version": "1.7.3-r0"
+    },
+    "make": {
+      "arch": "x86_64",
+      "bytes": 116284,
+      "sha256": "34b7947c646fffeb8a1aabe41d223e8b195f64c96cd12fea2bb376d09e2b989c",
+      "version": "4.4.1-r4"
+    },
+    "mpc1": {
+      "arch": "x86_64",
+      "bytes": 48546,
+      "sha256": "9ed0cea03ed6ffbda84f5a34d53652cd75e2f24af3afb3c398a3d89e93ba4f51",
+      "version": "1.3.1-r1"
+    },
+    "mpfr4": {
+      "arch": "x86_64",
+      "bytes": 313356,
+      "sha256": "63c36cd475bad2a18d1fc17b96156e31058e3af9f3f66804772847e22ff71bca",
+      "version": "4.2.2-r0"
+    },
+    "musl": {
+      "arch": "x86_64",
+      "bytes": 415514,
+      "sha256": "abd5638563409610d200098550575d482d8d8da2115052659beed0a4d905f688",
+      "version": "1.2.6-r9"
+    },
+    "musl-dev": {
+      "arch": "x86_64",
+      "bytes": 3422658,
+      "sha256": "30d0d96cc1bcd6f13e3efc13af867eb18506174e761f71d20254c51481a79a1b",
+      "version": "1.2.6-r9"
+    },
+    "ncurses-dev": {
+      "arch": "x86_64",
+      "bytes": 71816,
+      "sha256": "0e08fe4ce3e14ffd9185d286fb7d58be339e92881b833d70bd9d59cf25f06b24",
+      "version": "6.6_p20261114-r0"
+    },
+    "ncurses-terminfo-base": {
+      "arch": "x86_64",
+      "bytes": 22600,
+      "sha256": "6649525d0ab6e6e0654b7a91b06295e72b97e79cd9b875280680f6fc6a687f4b",
+      "version": "6.6_p20261114-r0"
+    },
+    "openssl-dev": {
+      "arch": "x86_64",
+      "bytes": 366023,
+      "sha256": "e5fdcc285a2ec2eb3e7fd14d70e993c70db031bca96307a60758dcaf1646c7aa",
+      "version": "3.5.10-r0"
+    },
+    "pkgconf": {
+      "arch": "x86_64",
+      "bytes": 94655,
+      "sha256": "bf6361f7686aa95977b688a3f14ca0c58f040d11ec6585e394f4f7034f0278a6",
+      "version": "3.0.11-r0"
+    },
+    "readline": {
+      "arch": "x86_64",
+      "bytes": 127192,
+      "sha256": "066658219a8e18f88abefff0dd71d44fabf30b65acb5ed28de03d56edc1d117a",
+      "version": "8.3.3-r1"
+    },
+    "readline-dev": {
+      "arch": "x86_64",
+      "bytes": 40656,
+      "sha256": "d581bd1bd3eb05f8601571731c5612158b8dd4c85a740d20dc98af1c414bb9f7",
+      "version": "8.3.3-r1"
+    },
+    "skalibs-libs": {
+      "arch": "x86_64",
+      "bytes": 85222,
+      "sha256": "b4b6f7995ace8e7601651a35a3619255122e4809cfc52d6eef89630b28b6491c",
+      "version": "2.16.0.0-r0"
+    },
+    "sqlite": {
+      "arch": "x86_64",
+      "bytes": 1121042,
+      "sha256": "6f6d6fbb5ce1c86d2341937de4c87427afbc20b9c93bbed5e65372f4e9bad27b",
+      "version": "3.54.1-r1"
+    },
+    "sqlite-dev": {
+      "arch": "x86_64",
+      "bytes": 188038,
+      "sha256": "d9ed3f152d1317bc56c6711e501fc10d31007dba4f3666a183ebbe51803c24da",
+      "version": "3.54.1-r1"
+    },
+    "sqlite-libs": {
+      "arch": "x86_64",
+      "bytes": 891637,
+      "sha256": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+      "version": "3.54.1-r1"
+    },
+    "ssl_client": {
+      "arch": "x86_64",
+      "bytes": 4684,
+      "sha256": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+      "version": "1.38.0-r13"
+    },
+    "util-linux-dev": {
+      "arch": "x86_64",
+      "bytes": 28193,
+      "sha256": "f3ca0b9e1cc1984e3a5b9938f5d547b4c769e77fa1134b6fc31f00e7af540c39",
+      "version": "2.42.4-r3"
+    },
+    "utmps-libs": {
+      "arch": "x86_64",
+      "bytes": 5209,
+      "sha256": "84a4cf01527cc6101ab9a20fb22f4667d7b0f25e00d93b139a5713cf04cac94d",
+      "version": "0.1.3.4-r1"
+    },
+    "xz": {
+      "arch": "x86_64",
+      "bytes": 64591,
+      "sha256": "700aabbf527fd9e0b80fb261c693fdd6eb58c832ec8fe3de3e48fd056544026b",
+      "version": "5.8.5-r0"
+    },
+    "xz-dev": {
+      "arch": "x86_64",
+      "bytes": 56631,
+      "sha256": "4d32d61c19e5c110bc7759f800606928868bd8fb5a1198c997fef779eb9384c4",
+      "version": "5.8.5-r0"
+    },
+    "xz-libs": {
+      "arch": "x86_64",
+      "bytes": 120378,
+      "sha256": "b83186e63e847012ac95f2edd34e61ccf8a6e117079902d576df775846884d5b",
+      "version": "5.8.5-r0"
+    },
+    "zlib": {
+      "arch": "x86_64",
+      "bytes": 56759,
+      "sha256": "c81f2e580754a6bebb9b3a17034082d35cfa275723d5a27c47e8bfdfab18aca7",
+      "version": "1.4-r0"
+    },
+    "zlib-dev": {
+      "arch": "x86_64",
+      "bytes": 34779,
+      "sha256": "b970ed0aa0473cc5e1a73d6a9d79580704a5f646b0777e8764f0b2f0c633e860",
+      "version": "1.4-r0"
+    },
+    "zstd-libs": {
+      "arch": "x86_64",
+      "bytes": 346565,
+      "sha256": "caf4a298cda1f30b9c538dc51cd6871993f4595d2e05c95d611dab305a713b7b",
+      "version": "1.6.0-r1"
+    }
+  },
+  "runtime": [
+    "alpine-baselayout",
+    "alpine-baselayout-data",
+    "alpine-keys",
+    "alpine-release",
+    "busybox",
+    "busybox-binsh",
+    "ca-certificates-bundle",
+    "gdbm",
+    "libbz2",
+    "libcrypto3",
+    "libexpat",
+    "libffi",
+    "libncursesw",
+    "libpanelw",
+    "libssl3",
+    "libuuid",
+    "musl",
+    "ncurses-terminfo-base",
+    "readline",
+    "sqlite-libs",
+    "ssl_client",
+    "xz-libs",
+    "zlib"
+  ]
+}

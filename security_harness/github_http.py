@@ -91,6 +91,7 @@ class GitHub:
                 need(len(data) <= limit, "API_RESPONSE_LIMIT")
                 return data
         except urllib.error.HTTPError as exc:
+            exc.close()
             if exc.code == 302 and authenticated and method == "GET" and re.fullmatch(
                     r"https://api.github.com/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/artifacts/[0-9]+/zip", url):
                 location = exc.headers.get("Location", "")

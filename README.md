@@ -26,6 +26,7 @@ MultiAgentEpsilon/
 ├── security_harness/    可信評估、隔離、掃描與證據核心
 │   └── llm/             模型 gateway、adapter、盲審與評分
 ├── tests/               契約、缺陷變體與隔離回歸
+├── requirements-build.lock 容器建置工具與 wheel 雜湊
 ├── requirements.lock    固定版本與套件雜湊
 ├── requirements-test.lock 測試工具（Hypothesis、ruff 與相依的 sortedcontainers）的版本與雜湊
 ├── requirements.in      套件宣告
@@ -37,12 +38,22 @@ MultiAgentEpsilon/
 
 ## 開始執行
 
+**Python 3.14 平行驗證（實驗）**。在可信、歷史完整的 Linux x86_64 工作樹執行 `bash prototypes/python314/run.sh`，需有 Docker、可建立 venv 的 `python3.14` 和可用的本機連接埠 55432。請勿與正式整合測試同時使用該連接埠。腳本會複製 Git 追蹤與未忽略的新檔案到獨立暫存目錄，套用 [3.14 相容性差異](prototypes/python314/compat.patch)。套件版本及雜湊沿用原鎖定檔，依安裝的 wheel 中繼資料核對相依關係。3.14 基底必須沒有 `krb5-libs`，PostgreSQL 仍須安裝鎖定的修補版本。
+
+預設依序執行兩個獨立副本，第一項失敗仍會執行第二項，任一失敗則整體失敗。也可單獨執行以下命令。每次執行都會顯示暫存副本路徑並核驗套件來源。
+
+- `bash prototypes/python314/run.sh integration` 建置無標籤映像、核對清冊、執行完整 pytest，結束時移除專屬資料庫及網路。報告存於 `artifacts/pytest.xml`。重建的 JUnit 只保留雜湊識別碼、測試結果、計數與耗時，不含原始參數、主機名稱或失敗訊息。
+- `bash prototypes/python314/run.sh mutation` 安裝後執行離線突變測試，不需要 Docker 或連接埠 55432。報告存於 `artifacts/mutations/report.json`，只保留核驗後的範圍、基準結果、突變識別碼與摘要、判定及統計，不保存子程序原始輸出。
+
+GitHub Actions 僅接受手動觸發，取出原始碼前逐字核對預設分支。兩個工作平行執行，分別保留報告 7 天。各工作只上傳自己的報告。缺檔、格式錯誤或計數不符都會使該工作失敗。正式 3.12、G1 來源映像判定與發布服務維持原設定。
+
 在專案目錄執行（需使用 **Python 3.12**；若系統預設 `python3` 非 3.12，請改用 `python3.12`）：
 
 ```bash
 python3 -I scripts/bootstrap.py
 python3 -I scripts/install_test_tools.py
 python3 -I scripts/build_runtime.py
+python3 -I scripts/build_runtime.py --verify-inventory
 python3 -I scripts/dev_db.py start
 .venv/bin/python -m pytest --junitxml=artifacts/pytest.xml
 .venv/bin/python -I scripts/smoke_http.py
@@ -57,6 +68,12 @@ python3 -I scripts/dev_db.py start
 CI runner 以一般使用者（非 root）執行。若本機或容器內以 root 執行，pytest 標頭會顯示警告；root 可讀取權限為 000 的目錄，權限相關測試會走不同分支。推送前請以一般使用者再跑一次，例如 `runuser -u <使用者> -- .venv/bin/python -m pytest -m "not integration" --basetemp=<該使用者可寫目錄>`（checkout 與 `.venv` 須對該使用者可讀）。2026-10-10 main 曾因此失敗一次。
 
 `bootstrap.py` 先核對 PyPI 套件、固定版本、所有 lock 雜湊、7 天冷卻期與 wheel 可用性；驗證 Gitleaks 官方 release checksum 及固定 binary digest，再跑 G2。成功後才下載與安裝 hash-verified wheels，禁用 source builds、額外 index 與隱含依賴解析。首版使用明確核准的 23 個套件；依賴更新需重新審查，不自動擴充 allowlist。
+
+切換到 Alpine 後，先停止舊版拋棄式資料庫（確認可刪除合成資料後執行 `python3 -I scripts/dev_db.py stop`），再從 bootstrap 重新建置。bootstrap 另查核 `requirements-build.lock` 中的 pip，將容器用的 musllinux 與通用 wheels 存至 `.state/runtime-wheels/`。另從 Alpine 3.25 的 x86_64 官方套件庫下載五個鎖定的 APK 到 `.state/apk/`，核對 SHA-256。建置前會下載本機缺少的來源映像並核對摘要。建置指令在無網路下驗證 APK 簽章及安裝更新。PostgreSQL 成品以 70:70 啟動，移除 gosu，另存 `sbom-database.cdx.json`。Python 成品移除 pip 及 ensurepip，以 `sbom-runtime.cdx.json` 核對 18 個 Python 套件。預設政策仍會阻擋有弱點發現的映像，詳見[驗收追蹤](docs/security-recovery.zh-TW.md)。
+
+`--verify-inventory` 會讀回這次建置的兩份軟體物料清單（SBOM）。保留 `artifacts/runtime-build-latest.txt`、對應的建置目錄及 `.state/runtime-image.json`。舊版建置缺少必要欄位時，重新執行建置與核驗。回歸資料庫首次啟動及重用、AUTH 容器啟動前，都會比對清冊與映像 ID。清冊通過僅表示身分與內容符合核驗條件，成品弱點另行掃描。
+
+CI 在清冊核驗後、啟動資料庫前執行 `python3 -I scripts/scan_runtime.py`。本機可在相同步驟執行。查看 `artifacts/runtime-observation.json`，結束碼 0 表示兩個成品均未發現弱點，1 表示有發現，2 表示掃描未完成。此步驟僅供觀察，G1 仍依來源映像判定。
 
 `build_runtime.py` 以固定 digest 的 Python 映像及已核對 hash 的 wheels 離線建立容器 runtime。`run_security.py` 在無網路、非 root、唯讀根檔案系統的容器執行候選程式。HTTP socket 位於容器的限額 tmpfs，由容器內 bridge 連線，透過有時間／大小限制的 Docker exec 通道傳回不可信回應；host 不解析候選控制的 socket 路徑。可信評分器在容器外核對回應與資料庫副作用。候選 lock 必須與受測 runtime 一致；依賴變更須先更新可信基準並重建。詳見 [可信執行與合併保護](docs/trusted-execution.zh-TW.md)。
 
@@ -156,10 +173,19 @@ The [architecture, flows, and full tree](docs/architecture-overview.zh-TW.md#en)
 | `security/` | Policies, tool pins, rules of engagement, synthetic cases and reference answers |
 | `security_harness/`, `security_harness/llm/` | Trusted evaluation, isolation, scanning, evidence; bounded model adapters and scoring |
 | `tests/` | Contracts, seeded variants, isolation, and regression tests |
-| `requirements.in`, `requirements.lock`, `requirements-test.lock`, `pyproject.toml` | Declared dependencies, version/hash locks for the application and test tools, Python/pytest/ruff configuration |
+| `requirements.in`, `requirements.lock`, `requirements-build.lock`, `requirements-test.lock`, `pyproject.toml` | Declared dependencies, version/hash locks for application, build and test tools, Python/pytest/ruff configuration |
 | `SECURITY.md` | Security-reporting scope and channel availability |
 
 ## Run the pilot
+
+**Experimental Python 3.14 compatibility run**. Run `bash prototypes/python314/run.sh` in a trusted Linux x86_64 checkout with full history, Docker, `python3.14` with venv support and free loopback port 55432. Avoid concurrent baseline integration runs on that port. The script copies tracked and non-ignored new files to a private temporary checkout and applies the [3.14 compatibility patch](prototypes/python314/compat.patch). It preserves package pins and hashes and checks dependency edges against installed wheel metadata. The 3.14 base must exclude `krb5-libs`. PostgreSQL still requires the pinned fix.
+
+The default command runs two independent checkouts in sequence, runs the second even if the first fails and returns failure if either fails. Each command prints its temporary checkout path and verifies package provenance. To run separately, use the following commands.
+
+- `bash prototypes/python314/run.sh integration` builds untagged images, checks inventories, runs full pytest and removes its database and network on exit. Results go to `artifacts/pytest.xml`. Rebuilt JUnit retains hashed identifiers, outcomes, counts and timings only. Raw parameters, hostnames and failure messages are excluded.
+- `bash prototypes/python314/run.sh mutation` runs offline mutation tests after installation without Docker or port 55432. The report at `artifacts/mutations/report.json` keeps only validated scope, baseline results, mutation IDs and digests, decisions and statistics. It excludes raw subprocess output.
+
+GitHub Actions requires manual dispatch and checks the exact default branch before checkout. Both jobs run in parallel and retain separate reports for seven days. Each job uploads only its own report and fails on missing files, invalid format or inconsistent counts. The 3.12 baseline, G1 source image decision and publisher remain unchanged.
 
 From the repository root (requires **Python 3.12**; use `python3.12` if the system default `python3` is a different version):
 
@@ -167,6 +193,7 @@ From the repository root (requires **Python 3.12**; use `python3.12` if the syst
 python3 -I scripts/bootstrap.py
 python3 -I scripts/install_test_tools.py
 python3 -I scripts/build_runtime.py
+python3 -I scripts/build_runtime.py --verify-inventory
 python3 -I scripts/dev_db.py start
 .venv/bin/python -m pytest --junitxml=artifacts/pytest.xml
 .venv/bin/python -I scripts/smoke_http.py
@@ -182,6 +209,12 @@ After a change, run the changed test files first, for example `.venv/bin/python 
 The CI runner is an ordinary non-root user. When run as root locally or in a container, the pytest header prints a warning: root can read mode-000 directories, so permission-dependent tests take other branches. Before pushing, rerun as an ordinary user, for example `runuser -u <user> -- .venv/bin/python -m pytest -m "not integration" --basetemp=<a directory that user can write>` (the checkout and `.venv` must be readable by that user). Main failed once for this reason on October 10.
 
 Bootstrap validates the approved 23-package inventory against PyPI identity, pinned versions, all lock hashes, a seven-day cooling period, and wheel availability. It verifies the scanner's release checksum and pinned binary digest, runs G2, and checks exact-version OSV results before installation. Only verified wheels are installed, with hashes required and source builds, extra indexes, and implicit dependency resolution disabled. Dependency updates require review.
+
+When switching to Alpine, stop the old disposable database first (run `python3 -I scripts/dev_db.py stop` after confirming the synthetic data can be discarded), then rebuild from bootstrap. Bootstrap also verifies pip from `requirements-build.lock` and stages musllinux and universal wheels in `.state/runtime-wheels/`. Bootstrap downloads five pinned APKs from the official Alpine 3.25 x86_64 repository into `.state/apk/` and checks SHA-256. Before building, the builder fetches missing source images and checks both digests. Build commands verify APK signatures and install updates without network access. The PostgreSQL image runs as 70:70, omits gosu and has a separate `sbom-database.cdx.json`. The Python build removes pip and ensurepip and verifies 18 Python packages against `sbom-runtime.cdx.json`. The default policy still blocks images with findings. See [acceptance tracking](docs/security-recovery.zh-TW.md#en).
+
+`--verify-inventory` reads both software bills of materials (SBOMs) from this build. Keep `artifacts/runtime-build-latest.txt`, its build directory and `.state/runtime-image.json`. Rebuild and verify if an older build lacks required fields. The regression database checks image identity before initial start and reuse. AUTH containers check it before startup. Inventory checks cover identity and inventory content. Final image vulnerability scans remain separate.
+
+CI runs `python3 -I scripts/scan_runtime.py` after inventory verification and before database startup. Run it locally at the same point. See `artifacts/runtime-observation.json`. Exit code 0 means no findings on either image, 1 means findings and 2 means incomplete. This step is advisory only. G1 still evaluates source images.
 
 The runtime uses a pinned Python image and verified wheels in an offline build. Candidate code runs in a non-root container with no network and a read-only root. A bounded bridge inside the container sends HTTP to a socket in limited tmpfs; the host never connects through a candidate-controlled socket path. The host oracle checks complete responses and database side effects. The candidate lock must match the tested runtime lock. The development database is loopback-only; isolated evaluation creates a separate networkless database with least-privilege application credentials and removes it afterwards. All data is synthetic.
 

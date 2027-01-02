@@ -1,0 +1,206 @@
+{
+  "runtime": [
+    "alpine-baselayout",
+    "alpine-baselayout-data",
+    "alpine-keys",
+    "alpine-release",
+    "busybox",
+    "busybox-binsh",
+    "ca-certificates-bundle",
+    "libbz2",
+    "libcrypto3",
+    "libexpat",
+    "libffi",
+    "libgcc",
+    "libncursesw",
+    "libpanelw",
+    "libssl3",
+    "libstdc++",
+    "mpdecimal",
+    "musl",
+    "ncurses-terminfo-base",
+    "pyc",
+    "python3",
+    "python3-pyc",
+    "python3-pycache-pyc0",
+    "readline",
+    "sqlite-libs",
+    "ssl_client",
+    "xz-libs",
+    "zlib"
+  ],
+  "packages": {
+    "alpine-baselayout-data": {
+      "version": "3.8.0-r0",
+      "arch": "x86_64",
+      "sha256": "3dbb28771844818821ac22a1fc99ebd5fcb99ce2ebc39a5e931773ecde8061c8",
+      "bytes": 10799
+    },
+    "musl": {
+      "version": "1.2.6-r9",
+      "arch": "x86_64",
+      "sha256": "abd5638563409610d200098550575d482d8d8da2115052659beed0a4d905f688",
+      "bytes": 415514
+    },
+    "busybox": {
+      "version": "1.38.0-r13",
+      "arch": "x86_64",
+      "sha256": "c052b732278c0ddae64ae49c1e1c0c0243a2657402a3dbd2028d6e75f24b1c8b",
+      "bytes": 510490
+    },
+    "busybox-binsh": {
+      "version": "1.38.0-r13",
+      "arch": "x86_64",
+      "sha256": "dff14c9e59422138bc9317b8a6eedaf23aae8ed05b82b02a7d3a1dbf12cad7a4",
+      "bytes": 1569
+    },
+    "alpine-baselayout": {
+      "version": "3.8.0-r0",
+      "arch": "x86_64",
+      "sha256": "63b5c249fa89dbcbe29a0aa1f01d963678b7002de4c00906b1c18f2c48eb30ab",
+      "bytes": 8291
+    },
+    "alpine-keys": {
+      "version": "2.6-r0",
+      "arch": "x86_64",
+      "sha256": "7da53029da16114e6879e074b59ef3f5a8aab42c01865b91c35f3715d3fd6afb",
+      "bytes": 12200
+    },
+    "alpine-release": {
+      "version": "3.25.1-r0",
+      "arch": "x86_64",
+      "sha256": "85ecb85cb10062c771184dbc3065f1c859df97ccf1de851188ca50d5ca618bfa",
+      "bytes": 2090
+    },
+    "ca-certificates-bundle": {
+      "version": "20261020-r0",
+      "arch": "x86_64",
+      "sha256": "71e9b0df65600594dd5d68b623990ac5fee3612d586baefbe77bdd71e9f91248",
+      "bytes": 107122
+    },
+    "libcrypto3": {
+      "version": "3.5.10-r0",
+      "arch": "x86_64",
+      "sha256": "9c3030ec11ed1e93de79ed2075e2621d3f40595581df91fe75935d70b68a7b1a",
+      "bytes": 1981258
+    },
+    "libssl3": {
+      "version": "3.5.10-r0",
+      "arch": "x86_64",
+      "sha256": "6a470f7a398d115425f2e0393408f5e13e6eba2eebb11091f488e51c91e5d5da",
+      "bytes": 383412
+    },
+    "ssl_client": {
+      "version": "1.38.0-r13",
+      "arch": "x86_64",
+      "sha256": "5933ae84f4ad0d1e60752ff39a8016e4a649f0e6817f3cb712f82234a7e97b0f",
+      "bytes": 4684
+    },
+    "libexpat": {
+      "version": "2.11.0-r0",
+      "arch": "x86_64",
+      "sha256": "1d397c489b4790fd35ff5d697882d5dfb3b91dc8d28b214812db36f7505760f6",
+      "bytes": 65231
+    },
+    "libbz2": {
+      "version": "1.0.8-r6",
+      "arch": "x86_64",
+      "sha256": "054648db79954c365dd7013697e0c33b065dece1d1cf70119e58f8ec5a11d840",
+      "bytes": 35469
+    },
+    "libffi": {
+      "version": "3.8.3-r0",
+      "arch": "x86_64",
+      "sha256": "85f6ea7727424c3f9102b5f5809c8b191e211471ff60c765877427c44f38ec36",
+      "bytes": 22828
+    },
+    "xz-libs": {
+      "version": "5.8.5-r0",
+      "arch": "x86_64",
+      "sha256": "b83186e63e847012ac95f2edd34e61ccf8a6e117079902d576df775846884d5b",
+      "bytes": 120378
+    },
+    "libgcc": {
+      "version": "15.2.0-r9",
+      "arch": "x86_64",
+      "sha256": "fa47fc50c5b1e8d99a4419203b64042d8c022e2d51d53c3770e3931a0ee68c16",
+      "bytes": 80348
+    },
+    "libstdc++": {
+      "version": "15.2.0-r9",
+      "arch": "x86_64",
+      "sha256": "f4929ec367086be137ccf13149faae1675e3a6d5affaa9ed3bb21d8202c3f37f",
+      "bytes": 961412
+    },
+    "mpdecimal": {
+      "version": "4.0.1-r0",
+      "arch": "x86_64",
+      "sha256": "9e3153644bab4d6efff4fbe41ba872852034706bd0b14dca6b6936746af59d11",
+      "bytes": 78806
+    },
+    "ncurses-terminfo-base": {
+      "version": "6.6_p20261114-r0",
+      "arch": "x86_64",
+      "sha256": "6649525d0ab6e6e0654b7a91b06295e72b97e79cd9b875280680f6fc6a687f4b",
+      "bytes": 22600
+    },
+    "libncursesw": {
+      "version": "6.6_p20261114-r0",
+      "arch": "x86_64",
+      "sha256": "8b587a65d09ecbd5d83ad02bec88eaacf7c7420539bf4a8597b42c541216dceb",
+      "bytes": 161284
+    },
+    "libpanelw": {
+      "version": "6.6_p20261114-r0",
+      "arch": "x86_64",
+      "sha256": "da2afccec5890bf43a38973209ce60bc029d9aabdf06c91b651e7eb87652c7b0",
+      "bytes": 5559
+    },
+    "readline": {
+      "version": "8.3.3-r1",
+      "arch": "x86_64",
+      "sha256": "066658219a8e18f88abefff0dd71d44fabf30b65acb5ed28de03d56edc1d117a",
+      "bytes": 127192
+    },
+    "sqlite-libs": {
+      "version": "3.54.1-r1",
+      "arch": "x86_64",
+      "sha256": "043c7afb6f3397f4d21f11cb5ddcd00de36a9b2d82477c73dee37b46b9bad236",
+      "bytes": 891637
+    },
+    "zlib": {
+      "version": "1.4-r0",
+      "arch": "x86_64",
+      "sha256": "c81f2e580754a6bebb9b3a17034082d35cfa275723d5a27c47e8bfdfab18aca7",
+      "bytes": 56759
+    },
+    "python3": {
+      "version": "3.14.11-r0",
+      "arch": "x86_64",
+      "sha256": "e7fe22b174ace85288bbd03a67a639f0bc3aab121950666f4afb8a2d13fbb6e2",
+      "bytes": 8607469
+    },
+    "python3-pycache-pyc0": {
+      "version": "3.14.11-r0",
+      "arch": "x86_64",
+      "sha256": "b2a50521a3e431f02d5af91126a7c1c7ece80366cb978a68e1e3c380eca6f28f",
+      "bytes": 4651441
+    },
+    "pyc": {
+      "version": "3.14.11-r0",
+      "arch": "x86_64",
+      "sha256": "fcc8438e77fbbb036dfc064906d7a9fd7a72a800caa927f327c19760e474bb2f",
+      "bytes": 1273
+    },
+    "python3-pyc": {
+      "version": "3.14.11-r0",
+      "arch": "x86_64",
+      "sha256": "cb066227f3ac6fe98031d23006df3772e2da8ce2c3244f17bc1e3a797ce382d2",
+      "bytes": 1331
+    }
+  },
+  "APKINDEX.tar.gz": {
+    "bytes": 539215,
+    "sha256": "6a397b9061f1fde3bd7c37234761dbfdc1742f0e2fa96d63fd3f30618d2d422b"
+  }
+}
